@@ -3,6 +3,8 @@ package app.tether.client.ui
 import app.tether.client.model.BatteryAlert
 import app.tether.client.report.ClientReport
 import app.tether.client.report.ReportUi
+import app.tether.client.update.UpdateUi
+import app.tether.client.update.Updater
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -30,6 +32,7 @@ import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.PopupMenu
 import app.tether.client.R
 import app.tether.client.link.BleCentral
 import app.tether.client.link.LinkService
@@ -49,6 +52,7 @@ class MainActivity : Activity() {
     private val tabs = ArrayList<TabView>()
     private var tab = TAB_KEYPAD
     private val listener: () -> Unit = { render() }
+    private val updater by lazy { Updater.get(this, "Tether-Client") }
     private var query = ""
     private var number = StringBuilder()
     private var list: ListView? = null
@@ -56,6 +60,13 @@ class MainActivity : Activity() {
     private var listFrame: FrameLayout? = null
     private var dayBubble: TextView? = null
     private var listTab = -1
+    private val linkViews by lazy { LinkViews(this) }
+    /** The Link sub-page open (Network, Pairing, Diagnostics), else the Link menu; Back returns to the menu. */
+    private var linkSection: LinkSection? = null
+    /** The page [linkTab] drew last (its scroll is kept while it redraws), and the menu's scroll to come back to. */
+    private var shownLinkPage: LinkSection? = null
+    private var linkMenuScroll = 0
+    private var backFromLinkPage: Any? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +108,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         app.addListener(listener)
+        updater.addListener(listener)
+        updater.maybeCheckDaily()
         app.appVisible = true
         if (app.calls.hasCalls) app.service(callMode = true)
         render()
@@ -104,6 +117,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         app.removeListener(listener)
+        updater.removeListener(listener)
         app.appVisible = false
         super.onPause()
     }
@@ -124,6 +138,7 @@ class MainActivity : Activity() {
     private fun select(i: Int) {
         if (tab == TAB_RECENTS && i != TAB_RECENTS) app.state.markRecentsSeen()
         tab = i; query = ""; listTab = -1
+        if (linkSection != null) { linkSection = null; watchLinkBack(false) }
         if (picked != null || pickedChats != null) { picked = null; pickedChats = null; watchBack(false) }
         render()
     }
@@ -353,7 +368,9 @@ class MainActivity : Activity() {
 
     @Deprecated("Android 12 and older; newer ones use watchBack()")
     override fun onBackPressed() {
-        if (picked != null || pickedChats != null) stopPicking() else @Suppress("DEPRECATION") super.onBackPressed()
+        if (picked != null || pickedChats != null) stopPicking()
+        else if (linkSection != null) closeLinkSection()
+        else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     /** [a] with [f] of [b] mixed in (opaque: the list's rows sit on the page). */
@@ -573,6 +590,7 @@ class MainActivity : Activity() {
             grid.addView(dialKey(k, sub, onLong = if (k == "0") ({ number.append("+"); updateKeypad() }) else null) { number.append(k); updateKeypad() },
                 GridLayout.LayoutParams().apply { width = dp(76); height = dp(76); setMargins(dp(10), dp(6), dp(10), dp(6)) })
         }
+        // Its own width, so the column centres it: a full-width GridLayout keeps its keys at the left (#29).
         box.addView(grid, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         keypadCalls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER }
         box.addView(keypadCalls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
@@ -797,75 +815,183 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ Link
 
+    private enum class LinkSection(val title: Int) {
+        NETWORK(R.string.link_network), PAIRING(R.string.link_pairing), DIAGNOSTICS(R.string.link_diagnostics)
+    }
+
+    /** Opens [section] as its own page, at its top; Back (or its arrow) returns to the Link menu where it was. */
+    private fun openLinkSection(section: LinkSection) {
+        if (linkSection == null) linkMenuScroll = (content.getChildAt(0) as? ScrollView)?.takeIf { listTab == TAB_LINK }?.scrollY ?: 0
+        linkSection = section
+        watchLinkBack(true)
+        linkTab()
+    }
+
+    private fun closeLinkSection() {
+        linkSection = null
+        watchLinkBack(false)
+        linkTab()
+    }
+
+    /** Back closes the Link page (Android 13+ through the back dispatcher, as [watchBack]). */
+    private fun watchLinkBack(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val d = onBackInvokedDispatcher
+        if (on && backFromLinkPage == null) {
+            val cb = android.window.OnBackInvokedCallback { closeLinkSection() }
+            d.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb); backFromLinkPage = cb
+        } else if (!on) (backFromLinkPage as? android.window.OnBackInvokedCallback)?.let { d.unregisterOnBackInvokedCallback(it); backFromLinkPage = null }
+    }
+
+    private fun showLinkOverflow(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, R.string.link_log, 0, R.string.link_log)
+            menu.add(0, R.string.link_pairing, 1, R.string.link_pairing)
+            setOnMenuItemClickListener {
+                if (it.itemId == R.string.link_log) showLog() else {
+                    openLinkSection(LinkSection.PAIRING)
+                }
+                true
+            }
+            show()
+        }
+    }
+
     private fun linkTab() {
-        val lv = list
-        val keepScroll = (content.getChildAt(0) as? ScrollView)?.takeIf { listTab == TAB_LINK && lv == null }?.scrollY ?: 0
+        val page = linkSection
+        // The same page redrawn (a status update): where it was. Another page: its top; back on the menu: where it was.
+        val keepScroll = if (listTab == TAB_LINK && shownLinkPage == page) (content.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+            else if (page == null) linkMenuScroll else 0
+        shownLinkPage = page
         list = null; listTab = TAB_LINK
         content.removeAllViews()
         val s = app.state
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(4), dp(12), dp(24)) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(20)) }
         val connected = app.link.isConnected
-
-        // The Android phone
-        val phone = card()
-        val st = s.status
-        phone.addView(label(app.identity.peerName ?: getString(R.string.android_phone), size = 18f, bold = true))
-        phone.addView(label(when (app.linkState) {
-            BleCentral.State.CONNECTED -> getString(R.string.state_connected_via, app.transport.uppercase())
+        val transport = app.transport.takeIf { connected && it != "none" }?.uppercase()
+        val status = when (app.linkState) {
+            BleCentral.State.CONNECTED -> getString(if (connected) R.string.link_connected else R.string.state_connecting)
             BleCentral.State.OFF -> getString(R.string.state_bt_off)
             BleCentral.State.UNPAIRED -> getString(R.string.state_unpaired)
             BleCentral.State.SEARCHING -> getString(R.string.state_searching)
             BleCentral.State.HANDSHAKING, BleCentral.State.CONNECTING -> getString(R.string.state_connecting)
-        }, if (connected) R.color.ok else R.color.muted))
-        if (st != null) phone.addView(label(getString(R.string.battery, st.optInt("battery"), if (st.optBoolean("charging")) " ⚡" else ""), R.color.muted, 14f))
-        // The low-battery alert for the Android phone, chosen here: off or a level; it also alerts at every 5 % below.
+        }
+        val hostStatus = s.status
+        val battery = hostStatus?.optInt("battery", -1)?.takeIf { connected && it in 0..100 }
+            ?.let { getString(R.string.battery, it, if (hostStatus.optBoolean("charging")) getString(R.string.link_plugged) else "") }
+        if (connected && s.net == null && s.netPending == null) s.refreshNet()
+        if (page != null) {
+            linkViews.pageHeading(box, page.title) { closeLinkSection() }
+            box.addView(when (page) {
+                LinkSection.NETWORK -> linkNetwork(connected, status)
+                LinkSection.PAIRING -> linkPairing()
+                LinkSection.DIAGNOSTICS -> linkDiagnostics(connected)
+            })
+            showLinkPage(box, keepScroll)
+            return
+        }
+        linkViews.heading(box, overflow = ::showLinkOverflow)
+        box.addView(linkViews.host(app.identity.peerName ?: getString(R.string.android_phone), status, connected, battery, transport))
+        box.addView(linkViews.metrics(
+            app.link.roundTripMs?.takeIf { connected }?.let { getString(R.string.link_latency_ms, it) } ?: "—",
+            transport ?: "—",
+        ))
+        box.addView(linkViews.card().apply {
+            addView(linkViews.setting(R.drawable.ic_link_network, R.string.link_network,
+                transport?.let { getString(R.string.link_network_transport, it) } ?: status) { openLinkSection(LinkSection.NETWORK) })
+            addView(linkViews.separator())
+            addView(linkViews.setting(R.drawable.ic_link_bluetooth, R.string.link_pairing,
+                getString(R.string.link_pairing_subtitle)) { openLinkSection(LinkSection.PAIRING) })
+            addView(linkViews.separator())
+            addView(linkViews.setting(R.drawable.ic_link_diagnostics, R.string.link_diagnostics,
+                getString(R.string.link_diagnostics_subtitle)) { openLinkSection(LinkSection.DIAGNOSTICS) })
+        })
         if (app.identity.isPaired) {
-            val n = app.notifier
-            fun word(v: Int) = if (v == 0) getString(R.string.battery_alert_off) else "$v %"
-            phone.addView(row(
-                label(getString(R.string.battery_alert), size = 15f).weight(),
-                button(word(n.batteryAlert), Look.TONAL, iconId = R.drawable.ic_battery_alert) {
-                    val choices = BatteryAlert.CHOICES
-                    AlertDialog.Builder(this).setTitle(R.string.battery_alert)
-                        .setSingleChoiceItems(choices.map(::word).toTypedArray(), choices.indexOf(n.batteryAlert)) { d, w -> n.batteryAlert = choices[w]; d.dismiss(); render() }
-                        .setNegativeButton(android.R.string.cancel, null).show()
-                }.apply { contentDescription = getString(R.string.battery_alert) + ", " + word(n.batteryAlert) },
-            ))
-            phone.addView(label(getString(R.string.battery_alert_help), R.color.muted, 12f))
+            val card = linkViews.card(14)
+            // The low-battery alert for the Android phone, chosen here: off or a level; it also alerts at every 5 % below.
+            run {
+                val n = app.notifier
+                fun word(v: Int) = if (v == 0) getString(R.string.battery_alert_off) else "$v %"
+                card.addView(row(
+                    label(getString(R.string.battery_alert), size = 15f).weight(),
+                    button(word(n.batteryAlert), Look.TONAL, iconId = R.drawable.ic_battery_alert) {
+                        val choices = BatteryAlert.CHOICES
+                        AlertDialog.Builder(this).setTitle(R.string.battery_alert)
+                            .setSingleChoiceItems(choices.map(::word).toTypedArray(), choices.indexOf(n.batteryAlert)) { d, w -> n.batteryAlert = choices[w]; d.dismiss(); render() }
+                            .setNegativeButton(android.R.string.cancel, null).show()
+                    }.apply { contentDescription = getString(R.string.battery_alert) + ", " + word(n.batteryAlert) },
+                ))
+                card.addView(label(getString(R.string.battery_alert_help), R.color.muted, 12f))
+            }
+            box.addView(card)
+        }
+        box.addView(callsCard())
+        showLinkPage(box, keepScroll)
+    }
+
+    /** [box] as the Link tab's scrolling page (at most 520 dp wide, centred), scrolled to [scroll]. */
+    private fun showLinkPage(box: LinearLayout, scroll: Int) {
+        val sv = ScrollView(this).apply {
+            setBackgroundColor(linkViews.background)
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(FrameLayout(this@MainActivity).apply {
+                addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+                addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+                    val width = minOf(right - left, dp(520))
+                    if (width > 0 && box.layoutParams.width != width)
+                        box.layoutParams = box.layoutParams.apply { this.width = width }
+                }
+            })
+        }
+        content.addView(sv)
+        sv.post { sv.scrollTo(0, scroll) }
+    }
+
+    private fun linkPairing(): View = linkViews.card(14).apply {
+        if (!app.identity.isPaired) addView(label(getString(R.string.pair_guide), R.color.muted, 13f))
+        addView(button(getString(if (app.identity.isPaired) R.string.pair_again else R.string.pair), if (app.identity.isPaired) Look.TONAL else Look.FILLED) {
+            startActivity(Intent(this@MainActivity, PairActivity::class.java))
+        })
+        if (app.identity.isPaired) addView(button(getString(R.string.unpair), Look.TEXT, R.color.bad) {
+            AlertDialog.Builder(this@MainActivity).setMessage(R.string.unpair_confirm)
+                .setPositiveButton(R.string.unpair) { _, _ -> app.unpair() }
+                .setNegativeButton(android.R.string.cancel, null).show()
+        })
+    }
+
+    private fun linkNetwork(connected: Boolean, status: String): View {
+        val s = app.state
+        val phone = linkViews.card(14)
+        val st = s.status.takeIf { connected && s.hasLiveStatus }
+        val liveSims = if (st != null) s.sims else emptyList()
+        app.transport.takeIf { connected && it != "none" }?.let {
+            phone.addView(label(getString(R.string.link_network_transport, it.uppercase()), R.color.muted, 13f))
         }
         // The Android phone cannot bridge call audio (Android 8-10, or its software gives none): calls stay on it.
         when (st?.optJSONObject("helper")?.optString("audio")) {
             "unavailable" -> phone.addView(label(getString(R.string.audio_unavailable), R.color.warn, 13f))
             "blocked" -> phone.addView(label(getString(R.string.audio_blocked), R.color.warn, 13f))
         }
-        for (sim in s.sims) {
-            val bars = "▂▄▆█".take(sim.signal.coerceIn(0, 4)).padEnd(4, '·')
+        // The Android phone's helper needs Wi-Fi to start, and without USB debugging stops with it (issues #26, #29).
+        st?.optJSONObject("helper")?.let { h ->
+            if (h.optString("why") == "wifi") phone.addView(label(getString(R.string.helper_why_wifi), R.color.warn, 13f))
+            else if (h.optBoolean("needsWifi")) phone.addView(label(getString(R.string.helper_needs_wifi), R.color.muted, 13f))
+            if (h.optString("state") == "running" && h.optBoolean("stopsOnUnplug")) phone.addView(label(getString(R.string.helper_stops_on_unplug), R.color.warn, 13f))
+        }
+        for (sim in liveSims) {
             val line = listOfNotNull(sim.name.ifEmpty { getString(R.string.sim_n, sim.slot + 1) }, sim.carrier.takeIf { it.isNotEmpty() && it != sim.name },
-                if (sim.hasService) "$bars ${sim.net ?: ""}".trim() else getString(R.string.no_service), if (sim.roaming) "R" else null).joinToString(" · ")
+                if (sim.hasService) getString(R.string.link_sim_signal, sim.signal.coerceIn(0, 4), sim.net.orEmpty()).trim() else getString(R.string.no_service), if (sim.roaming) "R" else null).joinToString(" · ")
             phone.addView(label(line, size = 14f))
         }
         st?.optJSONArray("clients")?.let { a ->
             val names = (0 until a.length()).map { a.getJSONObject(it) }.map { (if (it.optBoolean("self")) "● " else "○ ") + it.optString("name") + if (it.optBoolean("audio")) " ♪" else "" }
             if (names.size > 1) phone.addView(label(getString(R.string.clients, names.joinToString("  ")), R.color.muted, 13f))
         }
-        // Not paired yet: how to start, in plain words.
-        if (!app.identity.isPaired) phone.addView(label(getString(R.string.pair_guide), R.color.muted, 13f))
-        phone.addView(row(
-            button(getString(if (app.identity.isPaired) R.string.pair_again else R.string.pair), if (app.identity.isPaired) Look.TONAL else Look.FILLED) {
-                startActivity(Intent(this, PairActivity::class.java))
-            },
-            *(if (app.identity.isPaired) arrayOf(button(getString(R.string.unpair), Look.TEXT, R.color.bad) {
-                AlertDialog.Builder(this).setMessage(R.string.unpair_confirm).setPositiveButton(R.string.unpair) { _, _ -> app.unpair() }
-                    .setNegativeButton(android.R.string.cancel, null).show()
-            }) else emptyArray()),
-        ))
-        box.addView(phone)
-
         // Switches
         if (connected) {
-            if (s.net == null && s.netPending == null) s.refreshNet()
             val net = s.net
-            val sw = card()
+            val sw = phone
             sw.addView(label(getString(R.string.switches).uppercase(), R.color.accent, 12f, bold = true))
             val can = net?.optJSONObject("can")
             fun toggle(title: Int, what: String, on: Boolean?, shown: Boolean = true) {
@@ -877,26 +1003,23 @@ class MainActivity : Activity() {
                     setOnCheckedChangeListener { _, v -> if (v != on) s.setNet(what, v) }
                 })
             }
-            toggle(R.string.mobile_data, "data", net?.optBoolean("data"))
-            toggle(R.string.hotspot, "hotspot", net?.optBoolean("hotspot"), can?.optBoolean("hotspot", true) ?: true)
-            toggle(R.string.bt_tethering, "bt", net?.optBoolean("bt"), can?.optBoolean("bt", true) ?: true)
-            toggle(R.string.airplane, "airplane", net?.optBoolean("airplane"))
-            toggle(R.string.share_vpn, "share", net?.optBoolean("share"))
+            fun current(key: String) = net?.opt(key) as? Boolean
+            toggle(R.string.mobile_data, "data", current("data"))
+            toggle(R.string.hotspot, "hotspot", current("hotspot"), can?.optBoolean("hotspot", true) ?: true)
+            toggle(R.string.bt_tethering, "bt", current("bt"), can?.optBoolean("bt", true) ?: true)
+            toggle(R.string.airplane, "airplane", current("airplane"))
+            toggle(R.string.share_vpn, "share", current("share"))
             if (net?.optBoolean("vpn") == true) sw.addView(label(getString(R.string.vpn_up), R.color.ok, 13f))
             net?.optJSONObject("proxy")?.optJSONArray("addrs")?.let { a ->
                 if (net.optBoolean("share")) for (i in 0 until a.length()) a.getJSONObject(i).let { ad ->
                     sw.addView(label("${ad.optString("kind")}: ${ad.optString("ip")}:${net.optJSONObject("proxy")?.optInt("port")}  ·  ${ad.optString("pac")}", R.color.muted, 12f).apply { setTextIsSelectable(true) })
                 }
             }
-            val sims = s.sims
-            if (sims.size > 1) {
+            val sims = liveSims
+            if (sims.size > 1 && net?.has("dataSub") == true) {
                 val dataSub = net?.optInt("dataSub", -1) ?: -1
-                // The data SIM: one choice per SIM, the chosen one filled.
-                sw.addView(label(getString(R.string.data_sim), size = 16f).apply { setPadding(0, dp(10), 0, 0) })
-                sw.addView(evenRow(*sims.map { sim ->
-                    button(sim.name.ifEmpty { getString(R.string.sim_n, sim.slot + 1) }, if (sim.sub == dataSub) Look.FILLED else Look.TONAL) {
-                        if (sim.sub != dataSub) s.setDataSim(sim.sub)
-                    }.apply { isEnabled = s.netPending == null; isSelected = sim.sub == dataSub }
+                sw.addView(row(label(getString(R.string.data_sim), size = 16f).weight(), *sims.map { sim ->
+                    button(sim.name.ifEmpty { getString(R.string.sim_n, sim.slot + 1) }, if (sim.sub == dataSub) Look.FILLED else Look.TONAL) { if (sim.sub != dataSub) s.setDataSim(sim.sub) }.apply { isEnabled = s.netPending == null; isSelected = sim.sub == dataSub }
                 }.toTypedArray()))
             }
             for (sim in sims) {
@@ -905,18 +1028,22 @@ class MainActivity : Activity() {
                     button(mode ?: "–", Look.TONAL) {
                         val modes = arrayOf("5G", "4G", "3G", "2G")
                         AlertDialog.Builder(this).setItems(modes) { _, w -> s.setNetworkMode(sim.slot, modes[w]) }.show()
-                    }))
+                    }.apply { isEnabled = s.netPending == null && !mode.isNullOrBlank() }))
             }
             s.netPending?.let { sw.addView(label(getString(R.string.waiting_for_phone), R.color.muted, 13f)) }
             s.netError?.let { sw.addView(label(if (it == "no_answer") getString(R.string.err_no_answer) else it, R.color.warn, 13f)) }
-            box.addView(sw)
+
         }
 
-        // Calls: in the Phone app (a calling account per SIM) or in this app's own call screen.
-        box.addView(callsCard())
 
-        // This phone
-        val me = card()
+        if (!connected) phone.addView(label(status, R.color.muted, 14f))
+        return phone
+    }
+
+    private fun linkDiagnostics(connected: Boolean): View {
+        val s = app.state
+
+        val me = linkViews.card(14)
         me.addView(label(getString(R.string.this_phone).uppercase(), R.color.accent, 12f, bold = true))
         val pm = getSystemService(PowerManager::class.java)
         if (!pm.isIgnoringBatteryOptimizations(packageName)) me.addView(button(getString(R.string.allow_background), Look.OUTLINED) {
@@ -928,18 +1055,23 @@ class MainActivity : Activity() {
             button(getString(R.string.report_title), Look.TONAL) { ReportUi.send(this) { ClientReport.build(app) } },
         ))
         me.addView(label(getString(R.string.report_hint), R.color.muted, 13f))
+        // Updates from GitHub Releases (#19), as on the Android phone: only when asked, or once a day if turned on.
         me.addView(row(
-            button(getString(R.string.link_log), Look.TEXT) { showLog() },
-            *(if (connected) arrayOf(button(getString(R.string.selftest), Look.TEXT) { s.runSelftest() }) else emptyArray()),
+            *(UpdateUi.button(this, updater)?.let { t ->
+                arrayOf(button(t, Look.TONAL) { UpdateUi.onTap(this, updater, app.calls.hasCalls) })
+            } ?: emptyArray()),
+            button(UpdateUi.dailyButton(this, updater), Look.OUTLINED) { updater.daily = !updater.daily },
+        ))
+        UpdateUi.status(this, updater)?.let { me.addView(label(it, R.color.muted, 13f)) }
+        me.addView(row(
+            button(getString(R.string.link_log), Look.TONAL) { showLog() },
+            *(if (connected) arrayOf(button(getString(R.string.selftest), Look.TONAL) { s.runSelftest() }) else emptyArray()),
         ))
         s.selftest?.let { t ->
             val m = t.optJSONArray("methods")
             me.addView(label((0 until (m?.length() ?: 0)).joinToString("\n") { i -> m!!.getJSONObject(i).let { "${if (it.optBoolean("ok")) "✓" else "✗"} ${it.optString("name")} ${it.optString("note")}" } }, R.color.muted, 12f))
         }
-        box.addView(me)
-        val sv = ScrollView(this).apply { addView(box) }
-        content.addView(sv)
-        sv.post { sv.scrollTo(0, keepScroll) }
+        return me
     }
 
     /**
@@ -978,9 +1110,13 @@ class MainActivity : Activity() {
             }
         }
         // Calls in this app's own screen ring through a full-screen notification: from Android 14 that wakes the screen
-        // only with "Full screen notifications" allowed for the app.
+        // only with "Full screen notifications" allowed for the app. Calls in the Phone app ring in the Phone app's own
+        // screen and need no such permission, so it is asked for only while calls would come to this app's own screen
+        // (the setting off, or no calling account on). Android may switch it off again when an update is installed
+        // outside the Play Store; with the Phone app in use, that no longer matters.
         val nm = getSystemService(android.app.NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) {
+        val ownScreen = !t.usePhoneApp || t.phoneAccounts().none { it.second }
+        if (Build.VERSION.SDK_INT >= 34 && ownScreen && !nm.canUseFullScreenIntent()) {
             c.addView(label(getString(R.string.full_screen_off), R.color.warn, 13f).apply { setPadding(0, dp(10), 0, dp(2)) })
             c.addView(button(getString(R.string.full_screen_allow), Look.OUTLINED) {
                 runCatching { startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))) }

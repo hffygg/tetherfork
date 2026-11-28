@@ -70,6 +70,9 @@ object UssdScreen {
         return msg?.takeIf { it.isNotBlank() }?.let(::unescape)
     }
 
+    /** What the menu's text field holds (a typed reply), or null without a field. */
+    fun field(xml: String): String? = nodes(xml).firstOrNull { attr(it, "class") == "android.widget.EditText" }?.let { unescape(attr(it, "text")) }
+
     /** Whether the dialog waits for a reply (a menu: it has a text field). */
     fun waitsForReply(xml: String): Boolean = nodes(xml).any { attr(it, "class") == "android.widget.EditText" }
 
@@ -148,7 +151,7 @@ class UssdDialer(private val app: TetherApp) {
             tap(field)
             sh("input text '$text'")
             UssdScreen.centre(dump(), "button1")?.let(::tap) ?: sh("input keyevent KEYCODE_ENTER")
-            await(before)
+            await(before, text)
         } catch (t: Throwable) {
             JSONObject().put("ok", false).put("err", t.message ?: t.javaClass.simpleName)
         }
@@ -165,25 +168,48 @@ class UssdDialer(private val app: TetherApp) {
     }
 
     /**
-     * Waits (at most 25 s) for a new dialog text that reads the same twice in a row (not the "running…" message);
-     * closes final answers. Reads every 0.3 s (a read itself takes about a second), so the answer reaches the client
-     * soon after the Android phone shows it.
+     * Waits (at most 25 s) for the carrier's next answer ([AnswerWatch]); closes final answers. Reads every 0.3 s (a read
+     * itself takes about a second), so the answer reaches the client soon after the Android phone shows it. Without an
+     * answer, a dialog still open is closed: nothing would answer or close it later (the client offers no reply then).
      */
-    private fun await(previous: String?): JSONObject {
+    private fun await(previous: String?, typed: String? = null): JSONObject {
         val deadline = android.os.SystemClock.elapsedRealtime() + 25_000
-        var last = ""
+        val watch = AnswerWatch(previous, typed)
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             Thread.sleep(300)
             val xml = dump()
-            val text = UssdScreen.text(xml)?.takeIf { it != previous } ?: continue
-            if (text == last) {
-                if (UssdScreen.waitsForReply(xml)) return JSONObject().put("ok", true).put("text", text).put("session", true)
-                UssdScreen.centre(xml, "button1")?.let(::tap) ?: sh("input keyevent KEYCODE_BACK")
-                return JSONObject().put("ok", true).put("text", text)
-            }
-            last = text
+            val text = watch.see(xml) ?: continue
+            if (UssdScreen.waitsForReply(xml)) return JSONObject().put("ok", true).put("text", text).put("session", true)
+            UssdScreen.centre(xml, "button1")?.let(::tap) ?: sh("input keyevent KEYCODE_BACK")
+            return JSONObject().put("ok", true).put("text", text)
         }
-        return if (last.isNotEmpty()) JSONObject().put("ok", true).put("text", last)
-        else JSONObject().put("ok", false).put("err", "The carrier did not answer in 25 seconds")
+        if (watch.last.isNotEmpty()) return JSONObject().put("ok", true).put("text", watch.last)
+        runCatching { closeOpenDialog() }
+        return JSONObject().put("ok", false).put("err", "The carrier did not answer in 25 seconds")
+    }
+}
+
+/**
+ * Says from successive screen dumps when the carrier's next answer shows: a dialog text that reads the same twice in a
+ * row. After a code that is any text; after a reply ([previous]: the menu's text, [typed]: the reply in its field) the
+ * old dialog must be gone first: its text changed or went, or its field no longer holds the reply. The carrier may
+ * answer a choice that is not on the menu with that same menu again, which is then the answer (not "no answer").
+ */
+class AnswerWatch(private val previous: String?, private val typed: String?) {
+    private var redrawn = previous == null
+
+    /** The latest text read once (what is shown when the wait ends without a second read). */
+    var last = ""; private set
+
+    fun see(xml: String): String? {
+        val text = UssdScreen.text(xml)
+        if (!redrawn) {
+            if (text == previous && UssdScreen.field(xml) == typed) return null   // still the dialog the reply went into
+            redrawn = true
+        }
+        if (text == null) return null
+        if (text == last) return text
+        last = text
+        return null
     }
 }

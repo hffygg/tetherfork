@@ -60,6 +60,10 @@ and call history. The SIM phone stays in a bag; you use the other phone.
 - **Link screen**: the SIM phone's battery (with a low-battery alert: a notification at a chosen level and every 5 % below it, in its own notification category; `model/BatteryAlert.kt`) and signal per SIM, the connected devices, the switches (mobile data,
   data SIM, hotspot, Bluetooth tethering, airplane mode, network mode per SIM, Share VPN), the audio self-test, the
   Link log, **Send a problem report** (one `.txt` file for an issue, numbers and names removed), pairing and unpairing.
+- **Updates** (Link › This phone › Check for updates): the same code as the Android app's Help card (`client/.../update`, a copy of `app/.../update`):
+  `Tether-Client-<version>.apk` from the latest GitHub release, checked against `SHA256SUMS` and the installed app's
+  signing key, installed through Android's installer after the user confirms. See
+  [Updating the Android apps](INSTALL.md#updating-the-android-apps).
 - **tel: links**: `ACTION_DIAL`, `ACTION_VIEW` and `ACTION_CALL` for `tel:` are registered, so tapping a number in
   another app offers "Call with Tether Client" (the keypad, or a call at once for `ACTION_CALL` while linked).
 - Numbers are shown with `PhoneNumberUtils.formatNumber` and this phone's country, left-to-right in Persian too.
@@ -72,6 +76,10 @@ and call history. The SIM phone stays in a bag; you use the other phone.
 - A call answered on the SIM phone itself whose audio comes to this client while it is in the background may have a
   silent microphone: Android lets a background app start a microphone service only in some cases. Calls answered on
   this phone (its call screen or notification) are not affected.
+- Calls in the Phone app run while Tether Client itself stays in the background (the Phone app's call screen is in
+  front). This works on the Samsung phones (One UI 8) it was written on; other makers' Phone apps, and whether they
+  let a background app's microphone into such a call, are not checked yet. Turning the switch off brings back this
+  app's own call screen. Stars and the recent USSD codes are kept on this phone only.
 - The UI is plain Android views built in code, not Material components. Its buttons come from `ui/Buttons.kt`
   (ripples, a 48dp minimum, TalkBack labels; icons in `res/drawable/ic_*.xml`, tinted from the palette).
 
