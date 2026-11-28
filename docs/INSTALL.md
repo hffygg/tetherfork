@@ -5,7 +5,7 @@ title: Install guide
 # Install guide
 
 Everything from downloading to the first call, without building anything. [راهنمای فارسی](fa/README.md) ·
-Questions: [FAQ](FAQ.md).
+[Interactive Persian guide](fa/install.html) · Questions: [FAQ](FAQ.md).
 
 ## What is Tether, in short
 
@@ -18,7 +18,7 @@ end to end encrypted.
 
 | | |
 | --- | --- |
-| The phone with the SIMs | Any Android phone with Android 8.0 or later and Bluetooth LE. **Call audio** (hearing and talking on the iPhone) needs Android 11 or later and works best on Android 13+; on Android 10 you control calls from the iPhone but talk on the Android phone. Android 8 and 9 are coming in 1.2.0 for texts, contacts and call control (no call audio). Details: [features by Android version](devices/android-versions.md) |
+| The phone with the SIMs | Any Android phone with Android 8.0 or later and Bluetooth LE. **Call audio** (hearing and talking on the iPhone) needs Android 11 or later and works best on Android 13+; on Android 10 you control calls from the iPhone but talk on the Android phone. Android 8 and 9 work for texts, contacts and call control (no call audio). Details: [features by Android version](devices/android-versions.md) |
 | The phone in your hand | An iPhone or iPad with iOS 16 or later, **or** a second Android phone (Android 10+) with the Tether Client app |
 | A Wi-Fi network | Once, for the Android phone's Wireless debugging pairing (needed for call audio and the network switches) |
 | A computer | **Not needed for Android.** For the iPhone: once, a Mac **or** a Windows PC to set up the sideloading tool (see section 4). No Mac is required |
@@ -63,6 +63,19 @@ test key: to move from one of those to 1.2.0, uninstall the old app first (your 
      5. The **Audio helper** line turns to "Running". Wi-Fi is needed only when the helper starts (after a restart).
    - Android 8, 9 and 10 have no Wireless debugging: use the TCP mode described in [SETUP.md](SETUP.md#tcp-debugging-android-8-to-10-or-no-wi-fi)
      (one `adb tcpip 5555` from a computer after every restart).
+
+### Updating the Android apps
+
+Both Android apps can update themselves from the project's GitHub Releases (there is no Google Play version). In the
+Android app open the **Help** card; in the Android client open **Link › This phone**. Tap **Check for updates**, then
+**Update to 1.x.y**: DownloadManager fetches the new APK, Tether checks it against the release's `SHA256SUMS` and
+against the signing key of the installed app, and Android's installer asks you before it installs. The first time,
+Android asks whether Tether may install apps: allow it, come back and tap **Install the update** again. Pairing and
+settings are kept.
+
+Nothing is checked unless you tap the button, or turn on **Check once a day** (checked when you open the app, at most
+once a day). A copy you built yourself, or a `-debug-signed` test build, is signed with another key and is not updated
+this way: install the release by hand. End a call before installing; the app restarts.
 
 ## 4. Install the iPhone app
 

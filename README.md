@@ -18,6 +18,7 @@ end-to-end encrypted Bluetooth link. No server, no account.</b></p>
   <a href="docs/INSTALL.md">Install guide</a> ·
   <a href="docs/FAQ.md">FAQ</a> ·
   <a href="docs/fa/README.md">فارسی</a> ·
+  <a href="docs/fa/install.html">Interactive Persian guide</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
@@ -122,7 +123,12 @@ what you see (open an issue with your phone model, Android version and the Link 
 | Redmi Note 8 (Qualcomm, custom Android 16) + iPhone 17 Pro (user report, #18) | Calls, texts and call audio work (uplink injected via in-call music `telephony_tx`; phone's microphone stays on) |
 | Other Samsung phones, Android 13+ | Expected to work like the A54, including taking the phone's own microphone and earpiece out of a bridged call (redirect audio mode, checked during each call; see [Troubleshooting](docs/TROUBLESHOOTING.md#the-other-side-cannot-hear-me)) |
 | Other Android 13+ phones | Calls, messages, contacts and switches expected to work. Call audio works only if the build lets the shell user use the call-audio interception API; the phone's own earpiece is muted during a bridged call (voice-call stream, or each vendor's own audio controls; from their sources, untested on devices; the Link tab shows "Android phone silent"); its microphone is taken out of the call with Android's redirect audio mode where the phone allows it (checked during each call and by the self-test), else it stays on |
-| Samsung Galaxy A73 5G, Android 16 (user report, #13) | Calls, texts, switches and two-way call audio work (since 1.2.4, via `capture:intercept` and `inject:telephony_tx`); silencing the A73's own earpiece during a call is still open |
+| Samsung Galaxy A73 5G, Android 16 (user report, #13) | Calls, texts, switches and two-way call audio work (since 1.2.4, via `capture:intercept` and `inject:telephony_tx`). One UI 8 ignores the voice-call mute, so the A73's own earpiece only goes down to its lowest call volume (kept there during the call); against the far end hearing an echo, choose **Muted** (Android's mic mute, kept with `telephony_tx`, checked during the call). Fully silencing the earpiece is still open |
+| Samsung Galaxy A52s 5G (Qualcomm) + iPhone 15 (user report, #25) | Two-way call audio works; the phone's own earpiece and microphone stay on (as on the A73: lowest call volume, **Muted** against the echo) |
+| Redmi Note 10 5G (MediaTek) + iPhone 16 (user report, #14) | Calls and the far end's voice on the iPhone work; with 1.2.5 the iPhone's voice did not reach the call (no inject method opened; 1.1.0 worked). Now every inject method is tried in turn: unconfirmed |
+| Poco X3 Pro (Qualcomm, custom Android 16) + iPhone 14 Pro Max (user report, #14) | Calls and the far end's voice on the iPhone work; the far end does not hear the iPhone (`telephony_tx` opens and is routed to the call but is taken at ~14.8 kHz). Open: needs a problem report from the Android phone |
+| Samsung Galaxy A14 4G (Exynos 850, Android 15) + Galaxy S26 Ultra as client (user report, #34) | Calls, texts and the far end's voice on the client work; the client's voice cannot reach the call: this firmware has no call-audio interception API and no telephony output (`PSTN Call audio not accessible`), so the A14's own microphone stays on |
+| Realme X (Qualcomm, Android 11) + iPhone 17 Pro Max (user report, #26) | Calls and texts work; no call audio: the phone refuses every call capture and does not take the injected voice. Since 1.2.7 such calls stay on the phone |
 | Android 11-12 | Everything, with call audio on a best-effort path (voice-call capture); untested |
 | Android 10 | Everything except call audio; the helper needs the TCP adb path; untested |
 | Android 8-9 | Everything except call audio; link over GATT only; the helper only via TCP adb; tested in the emulator, untested on devices |

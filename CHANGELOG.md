@@ -192,6 +192,237 @@ in the original project's 1.2.5, below, plus these changes:
     The call banner and the error banner show a ripple when tapped.
   - Link: the data SIM is a row of choices with the chosen one filled; the quieter actions use quieter styles.
 
+## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.0)
+
+The sections below are the original project's releases since 1.2.5, merged into this fork (its iPhone parts do not
+apply here). Where both changed the same thing, this fork keeps its own version: one silent call does not stop call
+audio for good (two in a row do), and the four client fixes listed above (call sounds while dialing, smoother gaps,
+Sent / Delivered, the full-screen notification warning) sit on top of the original project's client.
+
+## Original project 1.3.0 — 2026-11-28
+
+### Updates
+
+- Android phone and Android client: **Check for updates** in Help (the client: Link › This phone). It reads the latest
+  release from GitHub, offers **Update to 1.x.y**, downloads this app's APK with DownloadManager, checks it against
+  the release's `SHA256SUMS` and the installed app's signing key, and hands it to Android's installer, which asks
+  before it installs. Optional **Check once a day** (when the app opens). No server and no account; Google Play's
+  in-app updates do not apply, Tether is not on Play (#19). The Android client now has the internet permission, used
+  only for this. The iPhone app is not changed: SideStore and AltStore already update it from the project's source. Thanks
+  @amirhesamabdi.
+
+## Original project 1.2.10 — 2026-11-28
+
+### Call audio and the link
+
+- Android phone, call-audio diagnostics: an error without a message (as on a Honor 200 with Android 16, where every
+  self-test row said only `NullPointerException: null`) now names the two code places it came from, in the self-test,
+  the link log and problem reports (#37).
+- Android phone, call-audio helper: Android's "current application" is no longer missing in the helper's process.
+  Some vendors' audio code asks for it; on a Honor 200 (MagicOS 10) every call capture failed with a bare
+  `NullPointerException` and the iPhone heard nothing (#37; unconfirmed on that phone).
+
+## Original project 1.2.9 — 2026-11-28
+
+### Call audio and the link
+
+- Link: the Android phone never has two Bluetooth speed requests in flight. A request now waits for the previous
+  one's answer (usually ~0.1 s, 1.5 s at most). A Galaxy Note 20 Ultra on 1.2.7 asked for the fast link 0.1 s after an
+  unanswered request and lost the link 39 s later (#26).
+
+### iPhone and Android client
+
+- Android client, Messages: links, phone numbers and codes in your own (teal) bubbles are drawn in the bubble's text
+  colour, as on the iPhone. In the accent colour they were invisible there, and a text that was only a number looked
+  like an empty bubble (#34).
+- Android client, calls: answering a call asks Android again for the microphone service. When a call rang with the
+  client in the background, Android 14 and later refused it and the client's microphone recorded only silence for that
+  call (the link log said `foreground service for a call refused` and `microphone: only silence`) (#34).
+
+## Original project 1.2.8 — 2026-11-28
+
+### Call audio and the link
+
+- Android phone, Samsung phones with a Qualcomm chip (Galaxy A73, A52s): the earpiece is no longer "muted" through the
+  voice-call stream during a bridged call. One UI 8 ignores that mute, and a muted stream reads volume 0, so the hold
+  that keeps the phone's call volume at its lowest step never noticed that the volume went back up to the user's level
+  when the call got its audio: the A73 still played the call loudly (15 of 15) and the far end heard an echo, also with
+  **Muted** (#13). Now the volume hold alone quiets the earpiece, and the link log says when it had to lower it again.
+
+## Original project 1.2.7 — 2026-11-28
+
+### Call audio and the link
+
+- Link: the Android phone remembers what it asked of a Bluetooth LE connection for as long as that connection is up,
+  not only for one session. When the iPhone restarted its session on the same connection, the phone repeated its
+  "balanced" request 0.6 s after the first had been answered; the repeat was never answered, the call's fast-link
+  request behind it never applied, and the link dropped 40 s later in the middle of the call (Galaxy A54). A fresh
+  connection is no longer asked for "balanced" at all, and the link log says when a request goes out while an earlier
+  one is still unanswered.
+- Android phone: a client back on a new link during a call keeps the codecs of its earlier link, and its sync
+  announces the call's audio again if needed. The phone moved the call to the reconnected iPhone before its sync and
+  announced G.711 at 8 kHz while its helper kept capturing at the call's 16 kHz: the iPhone played the rest of the call
+  at half speed and the far end got the iPhone's voice at the wrong rate (Galaxy A54, 2026-11-28).
+- Android phone: an iPhone or Android client that reconnects during a call it answered or dialed is named as the
+  call's owner from the first call state it gets. It used to be told for a moment that its own call was "on" the
+  phone, so the iPhone stopped and restarted the call's audio right after every reconnect.
+- Android phone: an ended call now tells clients which tone Android's own phone app would play (protocol `tone`:
+  "busy", "congestion" for a call the network refused or failed, "ended"), so the iPhone and the Android client can
+  play the busy or failure tone instead of the call just disappearing. `tools/dbg.sh fake_outgoing ring-iphone busy`
+  and `fake_end busy` end a test-line call that way.
+- Android phone, call audio without Wi-Fi (#26): on Samsung phones pulling out the USB cable restarts adb even with
+  USB debugging on, and the audio helper stops with it; off Wi-Fi it could not start again, and three calls on a
+  Galaxy A54 had no audio at all without a word. Now the Call audio card warns while the cable is in and the phone is
+  off Wi-Fi (status `helper.stopsOnUnplug`), the link log says when the cable goes and the helper stops, and a call
+  that starts without the helper shows a notification on the phone, "No call audio: turn on Wi-Fi on this phone for
+  a moment" (status `helper.noCallAudio`, for the iPhone's and the Android client's call screens). As soon as Wi-Fi
+  is back the helper starts at once, without waiting for the back-off of the failed attempts, also without the
+  secure-settings permission. Tether never turns Wi-Fi or USB debugging on by itself.
+- Android phone, call figures: the link log's call line (and problem reports) now say how many frames of the far
+  end's audio held speech (`down speech N frames`), and the link log says so when a call's captured audio had none,
+  so a "no sound" call shows whether the other side's voice reached the phone at all.
+- Android phone, call audio: a phone that refuses every way to capture a call (`capture NONE`, `startRecording failed`
+  for voice_downlink, voice_call and telephony_rx, as on a Realme X with Android 11) no longer keeps the call bridged
+  with its own earpiece muted, which left the call silent everywhere. About 3 s into the active call (after the
+  existing restart, where one applies) the call goes back to the phone with its earpiece, volume and microphone as
+  before, the link log says why, and calls on that phone are not bridged ("blocked") until a system update, a new
+  Tether version, choosing the phone's mic setting again, or a self-test that hears the call (#26).
+
+### iPhone and Android client
+
+- Android client: the Link screen with its Network entry is back (it was left out of the redesign), the network
+  switches are read again after a reconnect, and another switch's reply no longer clears the one you are waiting for
+  (#31, thanks @Shabdin-A).
+- Android phone, Setup: when Tether cannot become the default phone app, Setup says why (Android refused it, the role
+  is not available on this phone, or Android reported success but another app still holds it) (#32, thanks @Shabdin-A).
+- Call audio after a reconnect: a call whose link dropped and came back now sounds right at once. The Android phone
+  app 1.2.6 sent its 16 kHz audio as G.711 "at 8 kHz" when it moved a running call to a client that had just
+  reconnected; the iPhone played it at half speed and threw away the other half (a Galaxy A54 call of 2026-11-28:
+  `drained 8826 ms` of 434 frames, `drift 996668 ppm`), and the phone got half of the iPhone's voice. Both clients now
+  play µ-law frames, and send the microphone, at the rate the frames carry (`DownlinkRate`, the link log says so).
+- Playout: a gap of more than 2 s (a relink, a new session) or a new `audio.start` during a call starts the arrival
+  statistics and the drift estimate again. Before, every frame after such a gap was measured against the clock from
+  before it, so the buffer never adapted to the link again for the rest of the call.
+- Busy and failed calls: when the Android phone reports that a call ended busy or that the network failed it (protocol
+  `tone`), the iPhone and the Android client play the busy tone (425 Hz, 0.5 s on / 0.5 s off) or the congestion tone
+  (0.2 s / 0.2 s) for 3 seconds and show **Busy** / **Call failed**, then end the call. Ending the call stops the
+  tone at once; a new call does too. Before, the call just disappeared.
+- Call screen: **No call audio: turn on Wi-Fi on the Android phone for a moment** while the phone's audio helper is
+  stopped and cannot start without Wi-Fi (status `helper.noCallAudio`, or a stopped helper with `why` "wifi"), so a
+  call is no longer silent without a word (#26). The Link tab (iPhone) and the Phone card (Android client) also warn
+  when unplugging the USB cable would stop call audio (`helper.stopsOnUnplug`).
+- Call figures: the iPhone's and the Android client's call line now counts the far end's speech frames
+  (`speech N frames`), so a "no sound" report shows whether speech arrived at all.
+
+## Original project 1.2.6 — 2026-11-28
+
+### Call audio and the link (#13, #14, #25, #26, #29)
+
+- Android phone, call audio: when the interception API's uplink does not open in a call (or opens routed somewhere
+  other than the call), Tether now tries every other way into the call before giving up: `telephony_tx` (in-call
+  music, also as a low-latency track where the normal one is sent elsewhere or gets no route) and, when neither opens,
+  `policy_mix`, each checked for where Android routes it. A `telephony_tx` track for which the phone reports no route
+  at all is used only when nothing else is routed to the call, as 1.1.0 used it; the capture's wait for the interception API no longer uses up the injection's; the
+  self-test's saved method comes first but no longer alone. On a Redmi Note 10 5G (MediaTek) 1.2.5 opened no injection
+  at all ("method -", 1076 of 1126 uplink frames dropped) where 1.1.0 had worked. A track the phone stops taking
+  during the call is replaced by the next method. The `call audio path:` line, and the call figures the iPhone keeps
+  (`inject …`), say which method was used, what was tried before it and why (#14).
+- Android phone, call audio: the link log says when the phone takes the injected voice clearly slower than real time
+  (`taken at about 14768 Hz instead of 16000 Hz`, as on a Poco X3 Pro whose far end heard nothing): the phone is then
+  probably not sending it into the call. Problem reports now also carry the audio system's own log lines about the
+  call's paths (mixer paths, use cases, voice PCM devices, vendor keys and mutes) and the voice-call volume (#14).
+- Android phone: the call volume is put back to its lowest step whenever it rises during a bridged call (a phone may
+  set it anew once the call has its audio). It matters most on Samsung phones with a Qualcomm chip (Galaxy A73, A52s),
+  where One UI 8 ignores the voice-call mute: the far end hears less of itself through the phone's open microphone.
+  The `call audio path:` line shows the volume, and the link log says when it had risen (#13, #25).
+- Android phone, Qualcomm phones (Xiaomi, Redmi, Poco, OnePlus, Samsung with a Qualcomm chip): **Muted** mutes the
+  phone's microphone through Android again when the call's voice goes in through the in-call music route
+  (`telephony_tx`): Qualcomm's audio system then mutes only the microphone, and the Galaxy A73's self-test heard the
+  iPhone's voice at full level with the mute on. Each call checks it until it held once and turns it off if your
+  voice stops reaching the call. With the other routes the microphone stays on as in 1.2.5. Try it if the other side
+  hears an echo of itself (#13, #25).
+- Link: the Android phone no longer asks the iPhone for a slower Bluetooth connection within 35 s of its previous
+  request, and never sends the same request twice in a row. On a Galaxy A73 every "balanced" request sent 9–15 s
+  after a call's start went unanswered, and the phone dropped the link 40 s later (Bluetooth status 34): in the middle
+  of the next call when it came soon, which looked like "audio stops when the screen locks" (#13).
+- Android phone: a bridged call now waits up to 10 s for its iPhone or Android client when the link drops mid-call
+  (it came back in about 6 s each time on the Galaxy A73) instead of handing the call to the phone's loud earpiece
+  for those seconds; the link log says so (#13).
+- Android phone, call audio without Wi-Fi (#26, #29): Android turns Wireless debugging off when the phone leaves
+  Wi-Fi and, with USB debugging off too, stops adb and the audio helper with it (a process started over adb cannot
+  leave adb's process group), so calls had no audio until Wi-Fi was back. The Call audio card now says when the helper
+  would stop with Wi-Fi and offers **Turn on USB debugging** (with it on, the helper keeps running without Wi-Fi;
+  checked on an Android 13 emulator), and says plainly when the helper cannot start because the phone is not on
+  Wi-Fi, pointing to TCP debugging. The iPhone (Link › Audio helper) and the Android client show the same notes
+  (status `helper.why` / `helper.needsWifi`); without Wi-Fi the app no longer retries the adb launch.
+
+### Calls (#13)
+
+- iPhone and Android client: a short vibration when the other side answers a call you placed (as the system Phone app
+  does). It comes once per call, only for calls dialed on that device, and follows the device's own haptics / ringer
+  settings (#13).
+- Android phone: in the **Call audio** card, **Show this phone's call screen while a call is on the iPhone** can be
+  turned off to hide the call pop-up while the iPhone or another client has the call. It is on by default; calls you
+  answer or dial on the phone itself, and phones whose calls are not bridged, still show their screen, and the call
+  notification stays (#13).
+
+### Android client (#27, thanks @hffygg; #29)
+
+- Android client: **calls in the Phone app**. Link › Calls › **Use the Phone app for calls** (on by default) makes the
+  Android phone's SIMs calling accounts of this phone, one per SIM ("Tether · Work"): calls ring in the Phone app with
+  its call screen and ringtone, can be dialed from its keypad, contacts and call history, and are logged there.
+  Android asks you to turn the accounts on once (**Open calling accounts**); until then, or with the switch off, calls
+  use Tether Client's own call screen as before. The call screen can move a call to the Phone app, **Move here** puts a
+  call straight into its call screen (handed over as an outgoing call, so the Phone app's history may list it so), a
+  missed call that rang there is not notified twice, and the link log says where each incoming call went. Dialing
+  through the Phone app from Tether's keypad and opening its call screen need the Phone permission. The protocol and
+  the SIM phone's app do not change (#27, thanks @hffygg).
+- Android client: a call on another device stays in the notification bar ("Call on another device", **Move here**),
+  quiet, until it ends or comes here; Link › Calls says when Android 14+ does not let an incoming call in Tether's own
+  screen wake the screen, with a button to the setting (#27, thanks @hffygg).
+- Android client: **Recents grouped by day** (a card per day, a direction icon, SIM, duration and time per line, calls
+  in a row from one number as one line with a count, a date bubble while scrolling). A long press selects calls (a
+  day's heading selects the day) to delete them together; ⋮ on the bar opens the one-call menu (#27, thanks @hffygg).
+- Android client: **Messages list** with a thin line between conversations, the date and a round unread count on the
+  right, unread conversations in bold and a person icon for numbers that are not contacts. A long press selects
+  conversations to mark read, mute, block, delete or call together; the old long-press menu's actions are all there
+  (#27, thanks @hffygg).
+- Android client: **conversations** with a heading per day (pinned while scrolling), an "Unread messages" line where
+  the conversation opens, the time beside each bubble and each line in its own direction (Persian right to left,
+  English left to right). A long press selects texts to copy, star or delete together; with one selected, **Select
+  text** copies part of it and **Send again** resends one that was not delivered (#27, thanks @hffygg).
+- Android client: **Starred messages**: a star beside the Messages search field opens the chats with starred texts and
+  each chat's starred texts (searchable); a tap opens the text in its conversation. Stars are kept on this phone only
+  (#27, thanks @hffygg).
+- Android client: **USSD codes** (Keypad › USSD codes, or a code such as *123# on a call button or dialed in the Phone
+  app with Tether's account): choose the SIM, see the carrier's answer, answer a menu with a new code that carries the
+  choice (*123# then 2 sends *123*2#), send recent codes again. Uses the existing `ussd.send` / `ussd.result` (#27,
+  thanks @hffygg).
+- Android client: **low-battery alert** for the SIM phone (Link › Low battery alert, off or 10–50 %, 20 % by default):
+  a notification at that level and at every 5 % below it while it is not charging, in its own notification category.
+  Texts are now conversation notifications (a shortcut per conversation) (#27, thanks @hffygg).
+- Android client: new buttons throughout (ripples, 48dp touch targets, text that wraps, TalkBack labels), tabs with
+  icons and a red count badge, round call-screen actions with labels, a round Send button, and icon buttons beside
+  the search fields (#27, thanks @hffygg).
+- Android client: the keypad is centred on wide phones and its digits sit in the middle of their keys (Galaxy S26
+  Ultra); the call screen's keypad too (#29, #27).
+- The iPhone app does not have the Recents, Messages, Starred and low-battery changes above yet; the Phone-app calling
+  accounts are Android only (CallKit already rings in the iPhone's own call screen). USSD is on the iPhone under
+  Link › Phone tools.
+
+### Texts, docs and switches
+
+- Android phone: a multipart SMS is marked sent only after every part reports success, even if callbacks arrive
+  out of order. If a part fails, both clients receive that part's error.
+- Docs: an interactive Persian installation guide (`docs/fa/install.html`: pick your phones, step checklists with saved progress, an error finder), thanks @sajjadmrx (#28). It is one self-contained dark page that loads nothing from other sites.
+- Android phone, mobile data switch (#14): the state is read from the phone service for the data SIM, then that SIM's
+  own setting (`mobile_data<sub>`), then the global one. Some dual-SIM phones on custom ROMs (Poco X3 Pro) never
+  update the global setting, so data turned on from the iPhone kept showing off. After a switch the reply waits up to
+  3 s for the new state.
+
+- Coming from 1.1.0: uninstall the 1.1.0 Android app first (1.2 APKs are signed with the project's release key), then
+  pair again.
+
 ## 1.2.5 — 2026-11-25
 
 - iPhone: Tether sets its CallKit provider up again when iOS restarted its call service under the running app. Until

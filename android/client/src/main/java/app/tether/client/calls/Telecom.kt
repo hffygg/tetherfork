@@ -3,11 +3,14 @@ package app.tether.client.calls
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioManager
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.telecom.CallAudioState
 import android.telecom.Connection
 import android.telecom.ConnectionRequest
@@ -381,6 +384,17 @@ class TelecomBridge(private val app: ClientApp) : CallSink {
     })
 
     override fun ringback(on: Boolean) { app.audio.ringback = on }
+    /** The connection stays (dialing or active) while the tone plays, so the call audio engine keeps running for it. */
+    override fun endTone(tone: CallEndTone?) { app.audio.endTone = tone }
+
+    /** The other side answered: one short buzz, like the system Phone app; silent while the ringer is on silent. */
+    override fun answered(local: String) {
+        runCatching {
+            if (app.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_SILENT) return
+            val v = app.getSystemService(Vibrator::class.java)
+            if (v.hasVibrator()) v.vibrate(VibrationEffect.createOneShot(90, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
     override fun uplink(open: Boolean) = app.audio.setUplink(open)
 
     override fun idle() {
@@ -456,6 +470,10 @@ class TetherConnection(private val app: ClientApp, val local: String, val inPhon
     override fun onAnswer(videoState: Int) { if (!moving) answer() }
 
     private fun answer() {
+        // Ask again for the call's microphone service: when the call rang with this app in the background, Android
+        // refused it ("FGS with type microphone … eligible state") and the microphone recorded only silence (issue #34).
+        // The user's answer is the moment Android may allow it; the link log says when it is refused again.
+        app.service(callMode = true)
         // A call that already runs on the Android phone (reported as started) needs no answer there.
         if (app.calls.calls.firstOrNull { it.local == local }?.state.let { it == "active" || it == "holding" }) {
             setActive(); app.notifier.cancelIncoming(local); app.telecom.refreshAudio(); return

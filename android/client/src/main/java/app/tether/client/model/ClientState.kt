@@ -267,23 +267,34 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     // ------------------------------------------------------------------ network switches
 
+    private class NetworkRequest(val id: Int)
+    private var netWrite: NetworkRequest? = null
+
     private fun netRequest(pending: String, body: JSONObject) {
-        if (!link.isConnected) return
+        if (!link.isConnected || netPending != null) return
         netPending = pending
         netError = null
-        link.send(T.NET_SET, body, expectReply = true)
+        val id = link.send(T.NET_SET, body, expectReply = true)
+        if (id == 0) { netPending = null; netError = Problem.NO_ANSWER; fx.changed(); return }
+        val request = NetworkRequest(id)
+        netWrite = request
         // A lost reply must not leave the switches greyed out for ever.
-        fx.schedule(35_000) { if (netPending == pending) { netPending = null; netError = Problem.NO_ANSWER; fx.changed() } }
+        fx.schedule(35_000) {
+            if (netWrite === request) {
+                netWrite = null; netPending = null; netError = Problem.NO_ANSWER; fx.changed()
+            }
+        }
         fx.changed()
     }
 
     fun setNet(what: String, on: Boolean) = netRequest(what, JSONObject().put("what", what).put("on", on))
     fun setDataSim(sub: Int) = netRequest("dataSub", JSONObject().put("what", "dataSub").put("on", true).put("sub", sub))
     fun setNetworkMode(slot: Int, mode: String) = netRequest("rat$slot", JSONObject().put("what", "rat").put("on", true).put("slot", slot).put("mode", mode))
-    private var netAskedAt = 0L
+    private var netAskedAt: Long? = null
+    var hasLiveStatus = false; private set
     /** Asks for the switches' state (at most every 10 s: the Link screen asks on every redraw until it has one). */
     fun refreshNet() {
-        if (!link.isConnected || fx.now() - netAskedAt < 10_000) return
+        if (!link.isConnected || netAskedAt?.let { fx.now() - it < 10_000 } == true) return
         netAskedAt = fx.now()
         link.send(T.NET_GET, JSONObject(), expectReply = true)
     }
@@ -291,11 +302,8 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     // ------------------------------------------------------------------ carrier codes (USSD)
 
-    /**
-     * The carrier's answer to a code: [text] when [ok], else [err] (the Android phone's words, or [Problem.NO_ANSWER]).
-     * [session]: the carrier's menu is open on the Android phone and waits for a reply ([replyUssd]).
-     */
-    data class UssdAnswer(val code: String, val ok: Boolean, val text: String?, val err: String?, val session: Boolean = false)
+    /** The carrier's answer to a code: [text] when [ok], else [err] (the Android phone's words, or [Problem.NO_ANSWER]). */
+    data class UssdAnswer(val code: String, val ok: Boolean, val text: String?, val err: String?)
 
     /** Whether the Android phone runs carrier codes (`status.tools.ussd`, from builds with the phone tools). */
     val canUssd: Boolean get() = status?.optJSONObject("tools")?.optBoolean("ussd") == true
@@ -316,26 +324,6 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
             if (ussdPending == code && ussdRequest == asked) { ussdPending = null; ussdAnswer = UssdAnswer(code, false, null, Problem.NO_ANSWER); fx.changed() }
         }
         fx.changed()
-    }
-
-    /** Answers the open carrier menu with [text] (a choice such as "2"); the next answer comes as [ussdAnswer]. */
-    fun replyUssd(text: String) {
-        val open = ussdAnswer?.takeIf { it.session } ?: return
-        if (!link.isConnected || ussdPending != null) return
-        ussdPending = open.code
-        ussdAnswer = null
-        ussdRequest = link.send(T.USSD_REPLY, JSONObject().put("text", text), expectReply = true)
-        val asked = ussdRequest
-        fx.schedule(40_000) {
-            if (ussdPending == open.code && ussdRequest == asked) { ussdPending = null; ussdAnswer = UssdAnswer(open.code, false, null, Problem.NO_ANSWER); fx.changed() }
-        }
-        fx.changed()
-    }
-
-    /** Closes the carrier menu open on the Android phone (and forgets the answer here). */
-    fun cancelUssd() {
-        if (ussdAnswer?.session == true && link.isConnected) link.send(T.USSD_CANCEL, JSONObject())
-        ussdAnswer = null; fx.changed()
     }
 
     fun clearUssd() { ussdAnswer = null; fx.changed() }
@@ -426,14 +414,22 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         // placeholder; an unconfirmed one turns Not delivered after 2 min, never resent).
         pendingSms.clear()
         syncing = false
+        hasLiveStatus = false
+        net = null
+        netAskedAt = null
+        netError = null
         netPending = null
+        netWrite = null
         fx.changed()
     }
 
     /** A control message that is not about calls or call audio. Returns false when it was not one of ours. */
     fun received(t: String, b: JSONObject, re: Int?): Boolean {
         when (t) {
-            T.STATUS -> status = b   // saved with the next real change
+            T.STATUS -> {
+                status = b   // saved with the next real change
+                hasLiveStatus = true
+            }
             T.SMS_BATCH -> {
                 val items = b.optJSONArray("items").mapObjects(::smsOf)
                 val recent = fx.now() - 6 * 3600_000L
@@ -549,7 +545,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
                 } else net = b
                 netError = b.optStringOrNull("err")
                 // A state pushed because another client flipped a switch must not clear our own pending one.
-                if (re != null) netPending = null
+                if (re != null && re == netWrite?.id) { netPending = null; netWrite = null }
             }
             T.SELFTEST_RESULT -> selftest = b
             T.USSD_RESULT -> {
@@ -557,7 +553,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
                 val code = ussdPending ?: return true
                 if (re != null && re != ussdRequest) return true
                 ussdPending = null
-                ussdAnswer = UssdAnswer(code, b.optBoolean("ok"), b.optStringOrNull("text"), b.optStringOrNull("err"), b.optBoolean("session"))
+                ussdAnswer = UssdAnswer(code, b.optBoolean("ok"), b.optStringOrNull("text"), b.optStringOrNull("err"))
             }
             T.ERROR -> problem = Problem(Problem.OTHER, b.optString("msg"))
             T.PONG, T.PING -> return true
