@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.4.0 — 2026-11-28
+
 - **Scheduled texts** (both apps). In a chat, type a text and hold Send: later today, tonight, tomorrow morning or any
   date and time. The SIM phone keeps it and sends it then, even if the main phone is off or away; it waits in the chat
   as a dashed bubble (tap: send now, change the time or text, delete). Every scheduled text is in one list, from the
