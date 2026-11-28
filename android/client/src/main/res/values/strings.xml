@@ -302,7 +302,7 @@
     <string name="scheduled_more">Send now, change or delete…</string>
     <string name="move_chats">Chips for %1$d chat(s)</string>
     <string name="chips_arrange">Arrange chips</string>
-    <string name="chips_help">All is always first and has every chat. Move the others up or down. Built-in categories can be hidden; your own folders can be edited or deleted.</string>
+    <string name="chips_help">All is always first and has every chat. Hold ≡ and drag the others into place. Built-in categories can be hidden; your own folders can be edited or deleted.</string>
     <string name="chips_all_note">Every chat, always</string>
     <string name="chips_builtin">Built in</string>
     <string name="chips_hidden">Built in · hidden</string>
@@ -312,4 +312,5 @@
     <string name="chip_up">Move up</string>
     <string name="chip_down">Move down</string>
     <string name="chips_some">%1$s (some of them)</string>
+    <string name="chip_drag">Drag to move</string>
 </resources>

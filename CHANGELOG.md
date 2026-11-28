@@ -11,8 +11,8 @@
   and `sms.scheduled`.
 - Android client: **chat categories and folders.** Chips above the Messages list: Personal, Codes, Banking and Other,
   sorted automatically by the sender and what it writes (English and Persian), and folders of your own (＋, like
-  Telegram's: pick chats, or take every chat from contacts, not from contacts, or unread). Arrange the chips in any
-  order (long-press a chip); the built-in categories can be hidden, your own folders edited or deleted. Move picked
+  Telegram's: pick chats, or take every chat from contacts, not from contacts, or unread). Arrange the chips by dragging
+  them (long-press a chip, then Arrange chips); the built-in categories can be hidden, your own folders edited or deleted. Move picked
   chats into several categories and folders in one step, or out of every category (they stay in All).
 - Android client: missed calls and texts each have their own notification group, so they are no longer bundled
   together.
