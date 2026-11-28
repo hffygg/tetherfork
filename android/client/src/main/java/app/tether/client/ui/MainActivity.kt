@@ -61,8 +61,12 @@ class MainActivity : Activity() {
     private var dayBubble: TextView? = null
     private var listTab = -1
     private val linkViews by lazy { LinkViews(this) }
+    /** The Link sub-page open (Network, Pairing, Diagnostics), else the Link menu; Back returns to the menu. */
     private var linkSection: LinkSection? = null
-    private var revealLinkSection = false
+    /** The page [linkTab] drew last (its scroll is kept while it redraws), and the menu's scroll to come back to. */
+    private var shownLinkPage: LinkSection? = null
+    private var linkMenuScroll = 0
+    private var backFromLinkPage: Any? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,6 +138,7 @@ class MainActivity : Activity() {
     private fun select(i: Int) {
         if (tab == TAB_RECENTS && i != TAB_RECENTS) app.state.markRecentsSeen()
         tab = i; query = ""; listTab = -1
+        if (linkSection != null) { linkSection = null; watchLinkBack(false) }
         if (picked != null || pickedChats != null) { picked = null; pickedChats = null; watchBack(false) }
         render()
     }
@@ -363,7 +368,9 @@ class MainActivity : Activity() {
 
     @Deprecated("Android 12 and older; newer ones use watchBack()")
     override fun onBackPressed() {
-        if (picked != null || pickedChats != null) stopPicking() else @Suppress("DEPRECATION") super.onBackPressed()
+        if (picked != null || pickedChats != null) stopPicking()
+        else if (linkSection != null) closeLinkSection()
+        else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     /** [a] with [f] of [b] mixed in (opaque: the list's rows sit on the page). */
@@ -812,10 +819,28 @@ class MainActivity : Activity() {
         NETWORK(R.string.link_network), PAIRING(R.string.link_pairing), DIAGNOSTICS(R.string.link_diagnostics)
     }
 
+    /** Opens [section] as its own page, at its top; Back (or its arrow) returns to the Link menu where it was. */
     private fun openLinkSection(section: LinkSection) {
+        if (linkSection == null) linkMenuScroll = (content.getChildAt(0) as? ScrollView)?.takeIf { listTab == TAB_LINK }?.scrollY ?: 0
         linkSection = section
-        revealLinkSection = true
+        watchLinkBack(true)
         linkTab()
+    }
+
+    private fun closeLinkSection() {
+        linkSection = null
+        watchLinkBack(false)
+        linkTab()
+    }
+
+    /** Back closes the Link page (Android 13+ through the back dispatcher, as [watchBack]). */
+    private fun watchLinkBack(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val d = onBackInvokedDispatcher
+        if (on && backFromLinkPage == null) {
+            val cb = android.window.OnBackInvokedCallback { closeLinkSection() }
+            d.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb); backFromLinkPage = cb
+        } else if (!on) (backFromLinkPage as? android.window.OnBackInvokedCallback)?.let { d.unregisterOnBackInvokedCallback(it); backFromLinkPage = null }
     }
 
     private fun showLinkOverflow(anchor: View) {
@@ -833,9 +858,11 @@ class MainActivity : Activity() {
     }
 
     private fun linkTab() {
-        val reveal = revealLinkSection
-        revealLinkSection = false
-        val keepScroll = (content.getChildAt(0) as? ScrollView)?.takeIf { listTab == TAB_LINK }?.scrollY ?: 0
+        val page = linkSection
+        // The same page redrawn (a status update): where it was. Another page: its top; back on the menu: where it was.
+        val keepScroll = if (listTab == TAB_LINK && shownLinkPage == page) (content.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+            else if (page == null) linkMenuScroll else 0
+        shownLinkPage = page
         list = null; listTab = TAB_LINK
         content.removeAllViews()
         val s = app.state
@@ -852,6 +879,17 @@ class MainActivity : Activity() {
         val hostStatus = s.status
         val battery = hostStatus?.optInt("battery", -1)?.takeIf { connected && it in 0..100 }
             ?.let { getString(R.string.battery, it, if (hostStatus.optBoolean("charging")) getString(R.string.link_plugged) else "") }
+        if (connected && s.net == null && s.netPending == null) s.refreshNet()
+        if (page != null) {
+            linkViews.pageHeading(box, page.title) { closeLinkSection() }
+            box.addView(when (page) {
+                LinkSection.NETWORK -> linkNetwork(connected, status)
+                LinkSection.PAIRING -> linkPairing()
+                LinkSection.DIAGNOSTICS -> linkDiagnostics(connected)
+            })
+            showLinkPage(box, keepScroll)
+            return
+        }
         linkViews.heading(box, overflow = ::showLinkOverflow)
         box.addView(linkViews.host(app.identity.peerName ?: getString(R.string.android_phone), status, connected, battery, transport))
         box.addView(linkViews.metrics(
@@ -868,14 +906,6 @@ class MainActivity : Activity() {
             addView(linkViews.setting(R.drawable.ic_link_diagnostics, R.string.link_diagnostics,
                 getString(R.string.link_diagnostics_subtitle)) { openLinkSection(LinkSection.DIAGNOSTICS) })
         })
-        if (connected && s.net == null && s.netPending == null) s.refreshNet()
-        val details = when (linkSection) {
-            LinkSection.NETWORK -> linkNetwork(connected, status)
-            LinkSection.PAIRING -> linkPairing()
-            LinkSection.DIAGNOSTICS -> linkDiagnostics(connected)
-            null -> null
-        }
-        details?.let { box.addView(it) }
         if (app.identity.isPaired) {
             val card = linkViews.card(14)
             // The low-battery alert for the Android phone, chosen here: off or a level; it also alerts at every 5 % below.
@@ -896,6 +926,11 @@ class MainActivity : Activity() {
             box.addView(card)
         }
         box.addView(callsCard())
+        showLinkPage(box, keepScroll)
+    }
+
+    /** [box] as the Link tab's scrolling page (at most 520 dp wide, centred), scrolled to [scroll]. */
+    private fun showLinkPage(box: LinearLayout, scroll: Int) {
         val sv = ScrollView(this).apply {
             setBackgroundColor(linkViews.background)
             isFillViewport = true
@@ -910,11 +945,10 @@ class MainActivity : Activity() {
             })
         }
         content.addView(sv)
-        sv.post { sv.scrollTo(0, if (reveal && details != null) details.top else keepScroll) }
+        sv.post { sv.scrollTo(0, scroll) }
     }
 
     private fun linkPairing(): View = linkViews.card(14).apply {
-        addView(label(getString(R.string.link_pairing), size = 18f, bold = true))
         if (!app.identity.isPaired) addView(label(getString(R.string.pair_guide), R.color.muted, 13f))
         addView(button(getString(if (app.identity.isPaired) R.string.pair_again else R.string.pair), if (app.identity.isPaired) Look.TONAL else Look.FILLED) {
             startActivity(Intent(this@MainActivity, PairActivity::class.java))
@@ -931,7 +965,6 @@ class MainActivity : Activity() {
         val phone = linkViews.card(14)
         val st = s.status.takeIf { connected && s.hasLiveStatus }
         val liveSims = if (st != null) s.sims else emptyList()
-        phone.addView(label(getString(R.string.link_network), size = 18f, bold = true))
         app.transport.takeIf { connected && it != "none" }?.let {
             phone.addView(label(getString(R.string.link_network_transport, it.uppercase()), R.color.muted, 13f))
         }
