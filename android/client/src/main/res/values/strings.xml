@@ -279,4 +279,27 @@
     <string name="folder_unread">Unread</string>
     <string name="folder_include">Chats in this folder</string>
     <string name="folder_no_chats">No chats yet.</string>
+    <string name="tomorrow">Tomorrow</string>
+    <string name="schedule_title">Schedule this text</string>
+    <string name="schedule_change">Change the time</string>
+    <string name="schedule_note">Sent by the Android phone at that time, even if this phone is off or away.</string>
+    <string name="schedule_note_sim">Sent by the Android phone at that time from SIM “%1$s”, even if this phone is off or away.</string>
+    <string name="schedule_later_today">Later today</string>
+    <string name="schedule_tonight">Tonight</string>
+    <string name="schedule_tomorrow">Tomorrow morning</string>
+    <string name="schedule_pick">Pick date &amp; time…</string>
+    <string name="schedule_past">That time has passed. Pick a later one.</string>
+    <string name="schedule_type_first">Type the text first, then hold Send to schedule it.</string>
+    <string name="schedule_unavailable">Scheduling needs the Android phone connected and its Tether app updated.</string>
+    <string name="schedule_send_now">Send now</string>
+    <string name="schedule_edit_text">Edit the text</string>
+    <string name="schedule_delete_confirm">Delete this scheduled text? It will not be sent.</string>
+    <string name="scheduled_at">Scheduled · %1$s</string>
+    <string name="scheduled_failed">Not sent at %1$s. Tap to try again.</string>
+    <string name="scheduled_not_sent">Not sent</string>
+    <string name="scheduled_title">Scheduled</string>
+    <string name="scheduled_empty">No scheduled texts. In a chat, type a text and hold Send to schedule it.</string>
+    <string name="scheduled_hint">Tap one to send it now, change its time or text, or delete it.</string>
+    <string name="scheduled_open_chat">Open the chat</string>
+    <string name="scheduled_more">Send now, change or delete…</string>
 </resources>

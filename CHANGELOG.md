@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Scheduled texts** (both apps). In a chat, type a text and hold Send: later today, tonight, tomorrow morning or any
+  date and time. The SIM phone keeps it and sends it then, even if the main phone is off or away; it waits in the chat
+  as a dashed bubble (tap: send now, change the time or text, delete). Every scheduled text is in one list, from the
+  clock beside ⭐ in Messages; chats with one waiting show a clock. A text the network refuses stays there, marked
+  "Not sent". On Android 12+ the SIM phone asks for exact alarms through its adb, so texts go out on the minute
+  (without them Android may send them a few minutes late). New protocol messages `sms.schedule`, `sms.unschedule`
+  and `sms.scheduled`.
+- Android client: **chat categories and folders.** Chips above the Messages list: Personal, Codes, Banking and Other,
+  sorted automatically by the sender and what it writes (English and Persian), and folders of your own (＋, like
+  Telegram's: pick chats, or take every chat from contacts, not from contacts, or unread). Move picked chats to
+  another category or folder from the selection bar.
+- Android client: missed calls and texts each have their own notification group, so they are no longer bundled
+  together.
+- Android client: Network, Pairing and Diagnostics open as their own pages from the Link tab; Back returns to it.
+- SIM phone app: the audio helper's row says why it did not start, Start answers, and a button offers to pair Wireless
+  debugging again when that is the likely cause.
+- SIM phone app: a carrier that answers a choice with the same menu again is shown that menu (it was taken for "no
+  answer"); a menu left without an answer is closed. The main phone's Reply / Cancel for an open menu is back.
+
 - Android client: the "full-screen notifications are off" warning shows only when incoming calls would ring in
   Tether's own call screen. Calls in the Phone app ring in its own screen and never need that permission, which Android
   may switch off again with every update installed outside the Play Store.

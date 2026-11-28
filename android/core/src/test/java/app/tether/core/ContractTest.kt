@@ -24,6 +24,8 @@ class ContractTest {
         "sync" to listOf(F("sms", K.INT, true), F("calls", K.INT, true), F("contacts", K.STR, true), F("codecs", K.ARR), F("client", K.OBJ),
             F("caps", K.ARR)),
         "sms.send" to listOf(F("to", K.STR, true), F("body", K.STR, true), F("sub", K.INT)),
+        "sms.schedule" to listOf(F("id", K.STR, true), F("to", K.STR, true), F("body", K.STR, true), F("at", K.INT, true), F("sub", K.INT)),
+        "sms.unschedule" to listOf(F("id", K.STR, true)),
         "sms.read" to listOf(F("thread", K.INT, true), F("upTo", K.INT, true)),
         "sms.delete" to listOf(F("ids", K.ARR), F("thread", K.INT)),
         "calls.delete" to listOf(F("ids", K.ARR), F("all", K.BOOL)),

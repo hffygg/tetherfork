@@ -682,7 +682,12 @@ class MainActivity : Activity() {
         val star = iconButton(R.drawable.ic_star_border, getString(R.string.starred_messages), R.color.warn) {
             startActivity(Intent(this, StarredActivity::class.java))
         }
-        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; addView(star); addView(compose) }
+        // Texts the Android phone will send later: their list, only while there are some.
+        val clock = iconButton(R.drawable.ic_schedule, getString(R.string.scheduled_title), R.color.accent) {
+            startActivity(Intent(this, ScheduledActivity::class.java))
+        }.apply { visibility = if (s.scheduled.isEmpty()) View.GONE else View.VISIBLE }
+        if (!fresh) scheduledButton?.visibility = if (s.scheduled.isEmpty()) View.GONE else View.VISIBLE else scheduledButton = clock
+        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; addView(clock); addView(star); addView(compose) }
         // Conversations deleted meanwhile are no longer picked.
         pickedChats?.retainAll(s.conversations.mapTo(HashSet()) { it.thread })
         listScreen(getString(R.string.search), tools, Rows(convs) { c -> conversationRow(c, last = c === convs.lastOrNull()) }, onLong = { pos ->
@@ -699,6 +704,7 @@ class MainActivity : Activity() {
     /** The Messages chip shown: [CHIP_ALL], "c:<category>" or "f:<folder id>". */
     private var chatFilter = CHIP_ALL
     private var chipRow: LinearLayout? = null
+    private var scheduledButton: View? = null
 
     private fun categoryName(c: ChatCategory) = when (c) {
         ChatCategory.PERSONAL -> R.string.chats_personal; ChatCategory.CODES -> R.string.chats_codes
@@ -864,7 +870,11 @@ class MainActivity : Activity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(label(if (s.isMuted(c.thread)) "🔕 $who" else who, R.color.text, 16f, bold = unread).apply {
-                    setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, dp(2)) })
+                    setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, dp(2))
+                    // A text waiting to be sent later in this chat: a clock after the name.
+                    if (s.scheduledFor(c.address).isNotEmpty()) {
+                        setCompoundDrawablesRelative(null, null, icon(R.drawable.ic_schedule, R.color.accent, 15), null); compoundDrawablePadding = dp(6) } },
+                    LinearLayout.LayoutParams(-2, -2))   // its own width: the clock right after the name
                 // The text's own direction (Persian on the right, English on the left), as in the conversation.
                 addView(label(preview, if (unread) R.color.text else R.color.muted, 14f).apply {
                     maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, 0)

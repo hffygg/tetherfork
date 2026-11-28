@@ -277,4 +277,27 @@
     <string name="folder_unread">خوانده نشده است</string>
     <string name="folder_include">گفتگوهای این پوشه</string>
     <string name="folder_no_chats">هنوز گفتگویی نیست.</string>
+    <string name="tomorrow">فردا</string>
+    <string name="schedule_title">زمان‌بندی این پیام</string>
+    <string name="schedule_change">تغییر زمان</string>
+    <string name="schedule_note">گوشی اندروید پیام را در آن زمان می‌فرستد، حتی اگر این گوشی خاموش یا دور باشد.</string>
+    <string name="schedule_note_sim">گوشی اندروید پیام را در آن زمان با سیم‌کارت «%1$s» می‌فرستد، حتی اگر این گوشی خاموش یا دور باشد.</string>
+    <string name="schedule_later_today">امروز، دیرتر</string>
+    <string name="schedule_tonight">امشب</string>
+    <string name="schedule_tomorrow">فردا صبح</string>
+    <string name="schedule_pick">انتخاب تاریخ و ساعت…</string>
+    <string name="schedule_past">آن زمان گذشته است. زمان دیرتری انتخاب کنید.</string>
+    <string name="schedule_type_first">اول پیام را بنویسید، بعد دکمهٔ ارسال را نگه دارید.</string>
+    <string name="schedule_unavailable">برای زمان‌بندی، گوشی اندروید باید وصل باشد و برنامهٔ Tether آن به‌روز.</string>
+    <string name="schedule_send_now">همین حالا بفرست</string>
+    <string name="schedule_edit_text">ویرایش متن</string>
+    <string name="schedule_delete_confirm">این پیام زمان‌بندی‌شده حذف شود؟ فرستاده نخواهد شد.</string>
+    <string name="scheduled_at">زمان‌بندی‌شده · %1$s</string>
+    <string name="scheduled_failed">در %1$s فرستاده نشد. برای تلاش دوباره بزنید.</string>
+    <string name="scheduled_not_sent">فرستاده نشد</string>
+    <string name="scheduled_title">زمان‌بندی‌شده‌ها</string>
+    <string name="scheduled_empty">پیام زمان‌بندی‌شده‌ای نیست. در یک گفتگو پیام را بنویسید و دکمهٔ ارسال را نگه دارید.</string>
+    <string name="scheduled_hint">روی هر کدام بزنید تا همین حالا بفرستید، زمان یا متنش را عوض کنید یا حذفش کنید.</string>
+    <string name="scheduled_open_chat">باز کردن گفتگو</string>
+    <string name="scheduled_more">ارسال، تغییر یا حذف…</string>
 </resources>
