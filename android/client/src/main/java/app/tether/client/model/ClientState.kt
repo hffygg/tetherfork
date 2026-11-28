@@ -79,6 +79,8 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
     val threadSim = HashMap<String, Int>()
     var status: JSONObject? = null; private set
     var lists = BlockLists(); private set
+    /** Texts the Android phone keeps to send later (`sms.scheduled`), earliest first. */
+    var scheduled: List<ScheduledText> = emptyList(); private set
     var smsSyncedUpTo: Long? = null; private set
     var outbox: List<OutboxItem> = emptyList(); private set
     var recentsSeenUpTo: Long? = null; private set
@@ -310,6 +312,43 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     /** Whether the Android phone runs carrier codes (`status.tools.ussd`, from builds with the phone tools). */
     val canUssd: Boolean get() = status?.optJSONObject("tools")?.optBoolean("ussd") == true
+
+    /** Whether the Android phone keeps scheduled texts (`status.tools.schedule`, from builds with it). */
+    val canSchedule: Boolean get() = status?.optJSONObject("tools")?.optBoolean("schedule") == true
+
+    /**
+     * Schedules [body] to [to] at [at] (ms), sent by the Android phone then, or changes the scheduled text [id] (a new
+     * time or text). False when it cannot go now (no link, or the phone has no scheduled texts): nothing is kept here.
+     */
+    fun schedule(to: String, body: String, at: Long, sub: Int?, id: String = java.util.UUID.randomUUID().toString()): Boolean {
+        val text = body.trim()
+        if (text.isEmpty()) return false
+        if (!link.isConnected || !canSchedule) { problem = Problem(Problem.NOT_CONNECTED); fx.changed(); return false }
+        val item = ScheduledText(id, to, text, at, sub)
+        link.send(T.SMS_SCHEDULE, item.json(), expectReply = true)
+        // Shown at once; the Android phone's list replaces it in a moment.
+        scheduled = (scheduled.filterNot { it.id == id } + item).sortedBy { it.at }
+        drafts.remove(numberKey(to))
+        persist()
+        return true
+    }
+
+    /** Takes the scheduled text [id] off the Android phone's list (it is not sent). */
+    fun unschedule(id: String): Boolean {
+        if (!link.isConnected) { problem = Problem(Problem.NOT_CONNECTED); fx.changed(); return false }
+        link.send(T.SMS_UNSCHEDULE, JSONObject().put("id", id), expectReply = true)
+        scheduled = scheduled.filterNot { it.id == id }
+        persist()
+        return true
+    }
+
+    /** Sends the scheduled text [id] now instead: off the list, then as any text. */
+    fun sendScheduledNow(id: String) {
+        val s = scheduled.firstOrNull { it.id == id } ?: return
+        if (unschedule(id)) sendSms(s.to, s.body, s.sub)
+    }
+
+    fun scheduledFor(address: String): List<ScheduledText> { val k = numberKey(address); return scheduled.filter { numberKey(it.to) == k } }
     /** The code waiting for its answer (one at a time, as on the Android phone), and the last answer. */
     var ussdPending: String? = null; private set
     var ussdAnswer: UssdAnswer? = null; private set
@@ -505,6 +544,11 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
                     else { val g = b.optJSONArray("ids").longs().toHashSet(); recents = recents.filterNot { it.id in g } }
                     persist()
                 } else { problem = Problem(Problem.NOT_DELETED, b.optStringOrNull("err")); resync(full = true) }
+            T.SMS_SCHEDULED -> {
+                b.optStringOrNull("err")?.let { problem = Problem(Problem.OTHER, it) }
+                scheduled = ScheduledText.list(b.optJSONArray("items"))
+                persist()
+            }
             T.LISTS -> {
                 b.optStringOrNull("err")?.let { problem = Problem(Problem.OTHER, it) }
                 lists = BlockLists.of(b)
@@ -660,7 +704,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
     fun wipe() {
         resetPendingIds()
         sms = emptyList(); contacts = emptyList(); recents = emptyList(); contactsVersion = ""
-        readUpTo.clear(); starred.clear(); awaitingReport.clear(); deliveredIds.clear(); drafts.clear(); threadSim.clear(); status = null; lists = BlockLists(); smsSyncedUpTo = null
+        readUpTo.clear(); starred.clear(); awaitingReport.clear(); deliveredIds.clear(); drafts.clear(); threadSim.clear(); status = null; lists = BlockLists(); scheduled = emptyList(); smsSyncedUpTo = null
         outbox = emptyList(); recentsSeenUpTo = null; net = null; pendingRead.clear(); pendingSms.clear(); smsIndex.clear()
         rebuildIndex(); persist()
     }
@@ -685,6 +729,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         .put("drafts", JSONObject(drafts as Map<*, *>))
         .put("threadSim", JSONObject(threadSim as Map<*, *>))
         .put("lists", lists.json())
+        .put("scheduled", JSONArray(scheduled.map { it.json() }))
         .put("outbox", JSONArray(outbox.map { JSONObject().put("to", it.to).put("body", it.body).put("placeholder", it.placeholder).apply { it.sub?.let { s -> put("sub", s) } } }))
         .apply {
             status?.let { put("status", it) }
@@ -705,6 +750,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         o.optJSONObject("threadSim")?.let { r -> r.keys().forEach { threadSim[it] = r.optInt(it) } }
         status = o.optJSONObject("status")
         lists = o.optJSONObject("lists")?.let(BlockLists::of) ?: BlockLists()
+        scheduled = ScheduledText.list(o.optJSONArray("scheduled"))
         smsSyncedUpTo = o.optLongOrNull("smsSyncedUpTo")
         recentsSeenUpTo = o.optLongOrNull("recentsSeenUpTo")
         outbox = o.optJSONArray("outbox").mapObjects { OutboxItem(it.optString("to"), it.optString("body"), it.optIntOrNull("sub"), it.optLong("placeholder")) }

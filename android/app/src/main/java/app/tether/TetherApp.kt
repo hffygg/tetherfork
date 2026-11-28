@@ -20,6 +20,8 @@ class TetherApp : Application() {
     lateinit var callLog: CallLogRepo; private set
     lateinit var lists: app.tether.data.Lists; private set
     lateinit var hub: Hub; private set
+    /** Texts a client scheduled, sent from here at their time (also without a client). */
+    lateinit var scheduled: app.tether.data.ScheduledSms; private set
     val prefs by lazy { getSharedPreferences("app", Context.MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -32,6 +34,9 @@ class TetherApp : Application() {
         lists = app.tether.data.Lists(this)
         CallRegistry.app = this
         hub = Hub(this)
+        scheduled = app.tether.data.ScheduledSms(this)
+        // A boot, an update or any start: the alarm for the next scheduled text (alarms do not survive a reboot).
+        runCatching { scheduled.arm() }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_LINK, getString(R.string.channel_link), NotificationManager.IMPORTANCE_LOW))
         // The incoming call's pop-up, silent: Telecom plays the ringtone (IN_CALL_SERVICE_RINGING false), and the
