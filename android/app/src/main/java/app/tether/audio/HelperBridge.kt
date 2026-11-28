@@ -278,6 +278,10 @@ class HelperBridge(private val ctx: Context) {
     @Volatile private var lastError = "helper did not connect"
     @Volatile private var nextAttemptAt = 0L
     @Volatile private var failures = 0
+    @Volatile private var lastFailure: String? = null
+
+    /** Why the last start failed, while the helper is not running: shown under "Stopped" and kept in the link log. */
+    val failure: String? get() = if (connected) null else lastFailure
 
     /**
      * Starts (or replaces) the helper in the background and returns at once. Never blocks the caller:
@@ -291,10 +295,13 @@ class HelperBridge(private val ctx: Context) {
         pool.execute {
             try {
                 val err = launch()
-                if (err == null) { failures = 0; nextAttemptAt = 0 }
+                if (err == null) { failures = 0; nextAttemptAt = 0; lastFailure = null }
                 else {
                     failures++
                     lastError = err
+                    // Each new reason once in the link log (retries back off to 30 s and would repeat it).
+                    if (err != lastFailure) app.tether.link.LinkLog.add("audio helper did not start: $err")
+                    lastFailure = err
                     nextAttemptAt = System.currentTimeMillis() + minOf(30_000L, 3000L * failures)
                     Log.w(TAG, "helper launch failed ($failures): $err")
                 }
