@@ -261,11 +261,9 @@
     <string name="chats_codes">Codes</string>
     <string name="chats_banking">Banking</string>
     <string name="chats_other">Other</string>
-    <string name="chats_automatic">Automatic category (by sender)</string>
+    <string name="chats_automatic">Automatic</string>
     <string name="move">Move</string>
-    <string name="move_to">Move to %1$s</string>
     <string name="folder_named">Folder: %1$s</string>
-    <string name="folder_new_with">New folder with these…</string>
     <string name="folder_new">New folder</string>
     <string name="folder_edit">Edit folder</string>
     <string name="folder_delete">Delete folder</string>
@@ -302,4 +300,16 @@
     <string name="scheduled_hint">Tap one to send it now, change its time or text, or delete it.</string>
     <string name="scheduled_open_chat">Open the chat</string>
     <string name="scheduled_more">Send now, change or delete…</string>
+    <string name="move_chats">Chips for %1$d chat(s)</string>
+    <string name="chips_arrange">Arrange chips</string>
+    <string name="chips_help">All is always first and has every chat. Move the others up or down. Built-in categories can be hidden; your own folders can be edited or deleted.</string>
+    <string name="chips_all_note">Every chat, always</string>
+    <string name="chips_builtin">Built in</string>
+    <string name="chips_hidden">Built in · hidden</string>
+    <string name="chips_folder">Your folder</string>
+    <string name="chip_hide">Hide this chip</string>
+    <string name="chip_show">Show this chip</string>
+    <string name="chip_up">Move up</string>
+    <string name="chip_down">Move down</string>
+    <string name="chips_some">%1$s (some of them)</string>
 </resources>

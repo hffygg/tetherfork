@@ -48,7 +48,7 @@ class ChatSortTest {
     @Test fun aChatMovedByHandStaysThere() {
         var saved = ""
         val s = ChatSort(null) { saved = it }
-        s.move(listOf(7L), ChatCategory.OTHER)
+        s.move(listOf(7L), setOf(ChatCategory.OTHER))
         assertEquals(ChatCategory.OTHER, s.category(7, "+989120000000", true) { emptyList() })
         val again = ChatSort(saved) {}
         assertEquals(ChatCategory.OTHER, again.category(7, "+989120000000", true) { emptyList() })
@@ -79,5 +79,37 @@ class ChatSortTest {
     @Test fun unreadFolderTakesChatsWithUnreadTexts() {
         val f = ChatFolder(1, "Unread", unread = true)
         assertTrue(f.has(5, false, 2)); assertFalse(f.has(5, false, 0))
+    }
+
+    @Test fun aChatCanBeInSeveralCategoriesOrNone() {
+        val s = ChatSort(null) {}
+        s.move(listOf(7L), setOf(ChatCategory.PERSONAL, ChatCategory.BANKING))
+        assertEquals(setOf(ChatCategory.PERSONAL, ChatCategory.BANKING), s.categories(7, "MyBank", false) { emptyList() })
+        s.move(listOf(7L), emptySet())
+        assertEquals("out of every category: only in All", emptySet<ChatCategory>(), s.categories(7, "+989120000000", true) { emptyList() })
+        s.move(listOf(7L), null)
+        assertEquals(setOf(ChatCategory.PERSONAL), s.categories(7, "+989120000000", true) { emptyList() })
+    }
+
+    @Test fun readsTheChoicesOfTheFirstBuild() {
+        val s = ChatSort("""{"moved":{"7":"OTHER"},"folders":[]}""") {}
+        assertEquals(setOf(ChatCategory.OTHER), s.categories(7, "+989120000000", true) { emptyList() })
+    }
+
+    @Test fun chipsKeepTheUsersOrderAndHiddenCategoriesStay() {
+        var saved = ""
+        val s = ChatSort(null) { saved = it }
+        s.put(ChatFolder(1, "Family"))
+        assertEquals(listOf("c:PERSONAL", "c:CODES", "c:BANKING", "c:OTHER", "f:1"), s.chips())
+        s.arrange(listOf("f:1", "c:BANKING"))
+        assertEquals("the ones not arranged follow", listOf("f:1", "c:BANKING", "c:PERSONAL", "c:CODES", "c:OTHER"), s.chips())
+        s.setHidden(ChatCategory.CODES, true)
+        val again = ChatSort(saved) {}
+        assertEquals(listOf("f:1", "c:BANKING", "c:PERSONAL", "c:CODES", "c:OTHER"), again.chips())
+        assertEquals(setOf(ChatCategory.CODES), again.hidden)
+        again.put(ChatFolder(2, "Work"))
+        assertEquals("a new folder comes last", "f:2", again.chips().last())
+        again.remove(1)
+        assertFalse("a deleted folder leaves the order", "f:1" in again.chips())
     }
 }

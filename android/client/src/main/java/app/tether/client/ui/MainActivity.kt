@@ -643,12 +643,13 @@ class MainActivity : Activity() {
         val sort = app.chatSort
         val all = s.conversations
         val byThread = s.sms.groupBy { it.thread }
-        val cats = all.associate { c -> c.thread to sort.category(c.thread, c.address, s.name(c.address) != null) {
+        val cats = all.associate { c -> c.thread to sort.categories(c.thread, c.address, s.name(c.address) != null) {
             byThread[c.thread].orEmpty().filter { it.incoming }.sortedByDescending { it.date }.map { it.body } } }
-        if (chatFilter.startsWith("f:") && sort.folders.none { "f:${it.id}" == chatFilter }) chatFilter = CHIP_ALL
+        // A chip deleted or hidden meanwhile: back to All.
+        if (chatFilter != CHIP_ALL && (chatFilter !in sort.chips() || sort.hidden.any { "c:${it.name}" == chatFilter })) chatFilter = CHIP_ALL
         fun inChip(c: Conversation, key: String): Boolean = when {
             key == CHIP_ALL -> true
-            key.startsWith("c:") -> cats[c.thread]?.name == key.substring(2)
+            key.startsWith("c:") -> cats[c.thread].orEmpty().any { it.name == key.substring(2) }
             else -> sort.folders.firstOrNull { "f:${it.id}" == key }?.has(c.thread, s.name(c.address) != null, c.unread) == true
         }
         val convs = all.filter { c -> inChip(c, chatFilter) && (Search.matches(query, listOfNotNull(s.name(c.address)), listOf(c.address)) ||
@@ -658,18 +659,23 @@ class MainActivity : Activity() {
         if (fresh) chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(8)) }
         val chips = chipRow!!
         chips.removeAllViews()
-        fun chipFor(key: String, name: String, shown: Boolean, onLong: (() -> Unit)? = null) {
+        fun chipFor(key: String, name: String, shown: Boolean) {
             if (!shown && chatFilter != key) return
             val unread = all.filter { inChip(it, key) }.sumOf { it.unread }
-            val v = chip(if (unread > 0) "$name  $unread" else name, chatFilter == key, onLong) {
+            val v = chip(if (unread > 0) "$name  $unread" else name, chatFilter == key, { chipMenu(key) }) {
                 if (chatFilter != key) { chatFilter = key; list?.setSelection(0); render() } }
             chips.addView(v)
             // The chip shown stays in view (a folder at the row's far end, or the start of an RTL row).
             if (chatFilter == key) v.post { v.requestRectangleOnScreen(android.graphics.Rect(0, 0, v.width, v.height), true) }
         }
         chipFor(CHIP_ALL, getString(R.string.chats_all), true)
-        for (c in ChatCategory.values()) chipFor("c:${c.name}", getString(categoryName(c)), cats.values.any { it == c })
-        for (f in sort.folders) chipFor("f:${f.id}", f.name, true) { folderMenu(f) }
+        // The user's order; a hidden category is left out, an empty one too (until a chat is in it).
+        for (key in sort.chips()) {
+            if (key.startsWith("c:")) {
+                val c = ChatCategory.valueOf(key.substring(2))
+                if (c !in sort.hidden) chipFor(key, getString(categoryName(c)), cats.values.any { c in it })
+            } else sort.folders.firstOrNull { "f:${it.id}" == key }?.let { f -> chipFor(key, f.name, true) }
+        }
         chips.addView(chip("＋", false, null) { startActivity(Intent(this, FolderActivity::class.java)) }.apply {
             contentDescription = getString(R.string.folder_new) })
         val compose = iconButton(R.drawable.ic_edit, getString(R.string.new_message), R.color.accent) {
@@ -721,39 +727,72 @@ class MainActivity : Activity() {
         onLong?.let { l -> setOnLongClickListener { l(); true } }
     }
 
-    /** A folder chip's long press: edit or delete the folder. */
-    private fun folderMenu(f: app.tether.client.model.ChatFolder) {
+    /**
+     * A chip's long press: for a folder, edit or delete it; for a category, hide it (categories are built in: they can
+     * be hidden, not deleted); for any, arrange the chips.
+     */
+    private fun chipMenu(key: String) {
+        val sort = app.chatSort
+        val arrange = getString(R.string.chips_arrange)
+        if (key == CHIP_ALL) { startActivity(Intent(this, ChipsActivity::class.java)); return }
+        if (key.startsWith("c:")) {
+            val c = ChatCategory.valueOf(key.substring(2))
+            AlertDialog.Builder(this).setTitle(categoryName(c))
+                .setItems(arrayOf(getString(R.string.chip_hide), arrange)) { _, w ->
+                    if (w == 0) { sort.setHidden(c, true); render() } else startActivity(Intent(this, ChipsActivity::class.java)) }.show()
+            return
+        }
+        val f = sort.folders.firstOrNull { "f:${it.id}" == key } ?: return
         AlertDialog.Builder(this).setTitle(f.name)
-            .setItems(arrayOf(getString(R.string.folder_edit), getString(R.string.folder_delete))) { _, w ->
-                if (w == 0) startActivity(Intent(this, FolderActivity::class.java).putExtra(FolderActivity.EXTRA_ID, f.id))
-                else AlertDialog.Builder(this).setMessage(getString(R.string.folder_delete_confirm, f.name))
-                    .setPositiveButton(R.string.delete) { _, _ -> app.chatSort.remove(f.id); render() }
-                    .setNegativeButton(android.R.string.cancel, null).show()
+            .setItems(arrayOf(getString(R.string.folder_edit), getString(R.string.folder_delete), arrange)) { _, w ->
+                when (w) {
+                    0 -> startActivity(Intent(this, FolderActivity::class.java).putExtra(FolderActivity.EXTRA_ID, f.id))
+                    1 -> AlertDialog.Builder(this).setMessage(getString(R.string.folder_delete_confirm, f.name))
+                        .setPositiveButton(R.string.delete) { _, _ -> sort.remove(f.id); render() }
+                        .setNegativeButton(android.R.string.cancel, null).show()
+                    else -> startActivity(Intent(this, ChipsActivity::class.java))
+                }
             }.show()
     }
 
     /**
-     * The picked chats' place: a category by hand (or back to automatic), and in or out of each folder (checked when
-     * every picked chat is in it).
+     * The picked chats' place, in one go: ticks for every category and folder (ticked where all the picked chats are
+     * in it). Only what is changed applies, to all of them; no category ticked leaves them only in All. "Automatic"
+     * gives the categories back to the sorting by sender.
      */
     private fun moveChats(picked: List<Conversation>) {
+        val s = app.state
         val sort = app.chatSort
         val threads = picked.map { it.thread }
-        val cats = ChatCategory.values()
-        val folders = sort.folders
-        val names = cats.map { getString(R.string.move_to, getString(categoryName(it))) } + getString(R.string.chats_automatic) +
-            folders.map { f -> (if (threads.all { it in f.threads }) "✓ " else "") + getString(R.string.folder_named, f.name) } +
-            getString(R.string.folder_new_with)
-        AlertDialog.Builder(this).setTitle(R.string.move)
-            .setItems(names.toTypedArray()) { _, w ->
-                when {
-                    w < cats.size -> sort.move(threads, cats[w])
-                    w == cats.size -> sort.move(threads, null)
-                    w - cats.size - 1 < folders.size -> { val f = folders[w - cats.size - 1]; sort.setIn(f.id, threads, !threads.all { it in f.threads }) }
-                    else -> startActivity(Intent(this, FolderActivity::class.java).putExtra(FolderActivity.EXTRA_THREADS, threads.toLongArray()))
+        val byThread = s.sms.groupBy { it.thread }
+        val now = picked.associate { c -> c.thread to sort.categories(c.thread, c.address, s.name(c.address) != null) {
+            byThread[c.thread].orEmpty().filter { it.incoming }.sortedByDescending { it.date }.map { it.body } } }
+        // In the user's chip order, hidden categories included (a chat can still be in one).
+        val keys = sort.chips()
+        val names = keys.map { k -> if (k.startsWith("c:")) getString(categoryName(ChatCategory.valueOf(k.substring(2))))
+            else getString(R.string.folder_named, sort.folders.first { "f:${it.id}" == k }.name) }
+        fun inIt(k: String, t: Long) = if (k.startsWith("c:")) now[t].orEmpty().any { it.name == k.substring(2) }
+            else sort.folders.first { "f:${it.id}" == k }.threads.contains(t)
+        val before = BooleanArray(keys.size) { i -> threads.all { inIt(keys[i], it) } }
+        val ticks = before.copyOf()
+        // Some of the picked chats in it, not all: unticked, and saying so (ticking puts them all in).
+        val shown = names.mapIndexed { i, n -> if (!before[i] && threads.any { inIt(keys[i], it) }) getString(R.string.chips_some, n) else n }
+        AlertDialog.Builder(this).setTitle(getString(R.string.move_chats, picked.size))
+            .setMultiChoiceItems(shown.toTypedArray(), ticks) { _, w, on -> ticks[w] = on }
+            .setPositiveButton(R.string.save) { _, _ ->
+                // Categories: per chat, its own set with the changed ticks applied.
+                val catChanged = keys.indices.filter { keys[it].startsWith("c:") && ticks[it] != before[it] }
+                if (catChanged.isNotEmpty()) for (t in threads) {
+                    val set = now[t].orEmpty().toMutableSet()
+                    for (i in catChanged) { val c = ChatCategory.valueOf(keys[i].substring(2)); if (ticks[i]) set += c else set -= c }
+                    sort.move(listOf(t), set)
                 }
+                for (i in keys.indices) if (keys[i].startsWith("f:") && ticks[i] != before[i]) sort.setIn(keys[i].substring(2).toLong(), threads, ticks[i])
                 stopPicking()
-            }.setNegativeButton(android.R.string.cancel, null).show()
+            }
+            .setNeutralButton(R.string.chats_automatic) { _, _ -> sort.move(threads, null); stopPicking() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /** The conversations (threads) picked for acting on together, or null when the Messages list is not picking. */

@@ -259,11 +259,9 @@
     <string name="chats_codes">کدها</string>
     <string name="chats_banking">بانکی</string>
     <string name="chats_other">سایر</string>
-    <string name="chats_automatic">دسته‌بندی خودکار (بر اساس فرستنده)</string>
+    <string name="chats_automatic">خودکار</string>
     <string name="move">انتقال</string>
-    <string name="move_to">انتقال به %1$s</string>
     <string name="folder_named">پوشه: %1$s</string>
-    <string name="folder_new_with">پوشهٔ تازه با این‌ها…</string>
     <string name="folder_new">پوشهٔ تازه</string>
     <string name="folder_edit">ویرایش پوشه</string>
     <string name="folder_delete">حذف پوشه</string>
@@ -300,4 +298,16 @@
     <string name="scheduled_hint">روی هر کدام بزنید تا همین حالا بفرستید، زمان یا متنش را عوض کنید یا حذفش کنید.</string>
     <string name="scheduled_open_chat">باز کردن گفتگو</string>
     <string name="scheduled_more">ارسال، تغییر یا حذف…</string>
+    <string name="move_chats">دسته‌ها برای %1$d گفتگو</string>
+    <string name="chips_arrange">مرتب کردن دسته‌ها</string>
+    <string name="chips_help">«همه» همیشه اول است و همهٔ گفتگوها را دارد. بقیه را بالا یا پایین ببرید. دسته‌های پیش‌فرض پنهان می‌شوند؛ پوشه‌های خودتان را می‌توانید ویرایش یا حذف کنید.</string>
+    <string name="chips_all_note">همهٔ گفتگوها، همیشه</string>
+    <string name="chips_builtin">پیش‌فرض</string>
+    <string name="chips_hidden">پیش‌فرض · پنهان</string>
+    <string name="chips_folder">پوشهٔ شما</string>
+    <string name="chip_hide">پنهان کردن این دسته</string>
+    <string name="chip_show">نمایش این دسته</string>
+    <string name="chip_up">بالاتر</string>
+    <string name="chip_down">پایین‌تر</string>
+    <string name="chips_some">%1$s (بعضی از آن‌ها)</string>
 </resources>
