@@ -31,7 +31,8 @@ class FolderActivity : Activity() {
         val sort = app.chatSort
         editing = intent.getLongExtra(EXTRA_ID, -1).takeIf { it >= 0 }?.let { id -> sort.folders.firstOrNull { it.id == id } }
         val f = editing
-        f?.let { picked += it.threads }
+        // Ticked: every chat in it now, also those its kinds (from a contact, unread…) bring in.
+        f?.let { fo -> app.state.conversations.filter { fo.has(it.thread, app.state.name(it.address) != null, it.unread) }.forEach { picked += it.thread } }
         intent.getLongArrayExtra(EXTRA_THREADS)?.let { picked += it.toList() }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(col(R.color.background)) }
@@ -90,7 +91,13 @@ class FolderActivity : Activity() {
         val n = name.text.toString().trim()
         if (n.isEmpty()) { Toast.makeText(this, R.string.folder_name_needed, Toast.LENGTH_SHORT).show(); return }
         val sort = app.chatSort
-        sort.put(ChatFolder(editing?.id ?: sort.newId(), n.take(30), picked.toSet(), contacts.isChecked, others.isChecked, unread.isChecked))
+        val s = app.state
+        val kinds = ChatFolder(0, n, contacts = contacts.isChecked, others = others.isChecked, unread = unread.isChecked)
+        // Ticked: picked (unless a kind takes it anyway); unticked although a kind would take it: left out.
+        val shown = s.conversations.associateBy { it.thread }
+        val threads = picked.filterTo(HashSet()) { t -> shown[t]?.let { !kinds.byKind(s.name(it.address) != null, it.unread) } ?: true }
+        val excluded = shown.values.filter { it.thread !in picked && kinds.byKind(s.name(it.address) != null, it.unread) }.mapTo(HashSet()) { it.thread }
+        sort.put(kinds.copy(id = editing?.id ?: sort.newId(), name = n.take(30), threads = threads, excluded = excluded))
         finish()
     }
 

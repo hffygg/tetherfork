@@ -112,4 +112,19 @@ class ChatSortTest {
         again.remove(1)
         assertFalse("a deleted folder leaves the order", "f:1" in again.chips())
     }
+
+    @Test fun aChatAFolderTakesByKindCanBeLeftOut() {
+        var saved = ""
+        val s = ChatSort(null) { saved = it }
+        s.put(ChatFolder(1, "People", contacts = true))
+        assertTrue(s.folders[0].has(7, isContact = true, unreadCount = 0))
+        s.setIn(1, listOf(7L, 8L), false)
+        val again = ChatSort(saved) {}
+        assertFalse("taken out by hand", again.folders[0].has(7, true, 0))
+        assertTrue("the others of its kind stay", again.folders[0].has(9, true, 0))
+        again.setIn(1, listOf(7L), true)
+        assertTrue("and back in", again.folders[0].has(7, true, 0))
+        again.forget(listOf(8L))
+        assertEquals(emptySet<Long>(), again.folders[0].excluded)
+    }
 }

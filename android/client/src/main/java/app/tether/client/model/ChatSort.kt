@@ -11,20 +11,28 @@ enum class ChatCategory { PERSONAL, CODES, BANKING, OTHER }
 
 /**
  * A folder the user made: the chats picked for it ([threads]) plus every chat of a kind: [contacts] (from a saved
- * contact), [others] (from a number or sender not in the contacts), [unread] (with unread texts).
+ * contact), [others] (from a number or sender not in the contacts), [unread] (with unread texts), except the chats
+ * taken out of it by hand ([excluded]: a kind brought them in, the user did not want them).
  */
 data class ChatFolder(val id: Long, val name: String, val threads: Set<Long> = emptySet(), val contacts: Boolean = false,
-                      val others: Boolean = false, val unread: Boolean = false) {
+                      val others: Boolean = false, val unread: Boolean = false, val excluded: Set<Long> = emptySet()) {
+    /** Whether a kind of this folder takes the chat (picked or not). */
+    fun byKind(isContact: Boolean, unreadCount: Int) = (contacts && isContact) || (others && !isContact) || (unread && unreadCount > 0)
+
     fun has(thread: Long, isContact: Boolean, unreadCount: Int): Boolean =
-        thread in threads || (contacts && isContact) || (others && !isContact) || (unread && unreadCount > 0)
+        thread in threads || (thread !in excluded && byKind(isContact, unreadCount))
+
+    /** [thread] put in (on) or taken out: picked, or left out although a kind would take it. */
+    fun with(thread: Long, on: Boolean) =
+        if (on) copy(threads = threads + thread, excluded = excluded - thread) else copy(threads = threads - thread, excluded = excluded + thread)
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("threads", JSONArray(threads.toList()))
-        .put("contacts", contacts).put("others", others).put("unread", unread)
+        .put("contacts", contacts).put("others", others).put("unread", unread).put("excluded", JSONArray(excluded.toList()))
 
     companion object {
-        fun of(o: JSONObject) = ChatFolder(o.getLong("id"), o.optString("name"),
-            o.optJSONArray("threads")?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.getLong(it) } } ?: emptySet(),
-            o.optBoolean("contacts"), o.optBoolean("others"), o.optBoolean("unread"))
+        private fun ids(a: JSONArray?) = a?.let { (0 until it.length()).mapTo(HashSet()) { i -> it.getLong(i) } } ?: emptySet<Long>()
+        fun of(o: JSONObject) = ChatFolder(o.getLong("id"), o.optString("name"), ids(o.optJSONArray("threads")),
+            o.optBoolean("contacts"), o.optBoolean("others"), o.optBoolean("unread"), ids(o.optJSONArray("excluded")))
     }
 }
 
@@ -121,10 +129,10 @@ class ChatSort(json: String?, private val save: (String) -> Unit) {
     fun remove(id: Long) { folders = folders.filterNot { it.id == id }; order = order - "f:$id"; persist() }
     fun newId(): Long = (folders.maxOfOrNull { it.id } ?: 0) + 1
 
-    /** Adds [threads] to folder [id], or takes them out when [on] is false. */
+    /** Puts [threads] in folder [id], or takes them out when [on] is false (also those a kind of it brings in). */
     fun setIn(id: Long, threads: Collection<Long>, on: Boolean) {
         val f = folders.firstOrNull { it.id == id } ?: return
-        put(f.copy(threads = if (on) f.threads + threads else f.threads - threads.toSet()))
+        put(threads.fold(f) { acc, t -> acc.with(t, on) })
     }
 
     /**
@@ -146,7 +154,7 @@ class ChatSort(json: String?, private val save: (String) -> Unit) {
     fun forget(threads: Collection<Long>) {
         val gone = threads.toSet()
         val m = moved.filterKeys { it !in gone }
-        val f = folders.map { it.copy(threads = it.threads - gone) }
+        val f = folders.map { it.copy(threads = it.threads - gone, excluded = it.excluded - gone) }
         if (m != moved || f != folders) { moved = m; folders = f; persist() }
     }
 

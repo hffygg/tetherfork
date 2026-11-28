@@ -771,8 +771,10 @@ class MainActivity : Activity() {
         val keys = sort.chips()
         val names = keys.map { k -> if (k.startsWith("c:")) getString(categoryName(ChatCategory.valueOf(k.substring(2))))
             else getString(R.string.folder_named, sort.folders.first { "f:${it.id}" == k }.name) }
+        val conv = picked.associateBy { it.thread }
+        // In a folder also by its kinds (from a contact, unread…), as its chip shows it.
         fun inIt(k: String, t: Long) = if (k.startsWith("c:")) now[t].orEmpty().any { it.name == k.substring(2) }
-            else sort.folders.first { "f:${it.id}" == k }.threads.contains(t)
+            else sort.folders.first { "f:${it.id}" == k }.has(t, conv[t]?.let { s.name(it.address) != null } == true, conv[t]?.unread ?: 0)
         val before = BooleanArray(keys.size) { i -> threads.all { inIt(keys[i], it) } }
         val ticks = before.copyOf()
         // Some of the picked chats in it, not all: unticked, and saying so (ticking puts them all in).
