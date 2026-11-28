@@ -36,7 +36,10 @@ import android.widget.PopupMenu
 import app.tether.client.R
 import app.tether.client.link.BleCentral
 import app.tether.client.link.LinkService
+import app.tether.client.model.ChatCategory
+import app.tether.client.model.Conversation
 import app.tether.client.model.RecentsLayout
+import app.tether.client.model.incoming
 import app.tether.client.model.Search
 import app.tether.client.model.UssdCodes
 import app.tether.client.model.dialable
@@ -209,7 +212,8 @@ class MainActivity : Activity() {
     })
 
     /** A search field above a list; the list survives redraws (its scroll position too). */
-    private fun listScreen(hint: String?, extra: View? = null, rows: Rows<*>, onLong: ((Int) -> Unit)? = null, onClick: ((Int) -> Unit)? = null) {
+    private fun listScreen(hint: String?, extra: View? = null, rows: Rows<*>, onLong: ((Int) -> Unit)? = null, below: View? = null,
+                           onClick: ((Int) -> Unit)? = null) {
         val lv = list.takeIf { listTab == tab } ?: run {
             content.removeAllViews()
             val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
@@ -226,6 +230,7 @@ class MainActivity : Activity() {
                 extra?.let { top.addView(it) }
                 box.addView(top)
             }
+            below?.let { box.addView(it) }
             val l = ListView(this).apply { divider = null; isFocusable = false }
             // The list in a frame, so a screen can float something over it (Recents' date bubble).
             val frame = FrameLayout(this).apply { addView(l, FrameLayout.LayoutParams(-1, -1)) }
@@ -635,8 +640,38 @@ class MainActivity : Activity() {
 
     private fun messages() {
         val s = app.state
-        val convs = s.conversations.filter { c -> Search.matches(query, listOfNotNull(s.name(c.address)), listOf(c.address)) ||
-            (query.length > 1 && s.messages(c.thread).any { Search.fold(it.body).contains(Search.fold(query)) }) }
+        val sort = app.chatSort
+        val all = s.conversations
+        val byThread = s.sms.groupBy { it.thread }
+        val cats = all.associate { c -> c.thread to sort.category(c.thread, c.address, s.name(c.address) != null) {
+            byThread[c.thread].orEmpty().filter { it.incoming }.sortedByDescending { it.date }.map { it.body } } }
+        if (chatFilter.startsWith("f:") && sort.folders.none { "f:${it.id}" == chatFilter }) chatFilter = CHIP_ALL
+        fun inChip(c: Conversation, key: String): Boolean = when {
+            key == CHIP_ALL -> true
+            key.startsWith("c:") -> cats[c.thread]?.name == key.substring(2)
+            else -> sort.folders.firstOrNull { "f:${it.id}" == key }?.has(c.thread, s.name(c.address) != null, c.unread) == true
+        }
+        val convs = all.filter { c -> inChip(c, chatFilter) && (Search.matches(query, listOfNotNull(s.name(c.address)), listOf(c.address)) ||
+            (query.length > 1 && byThread[c.thread].orEmpty().any { Search.fold(it.body).contains(Search.fold(query)) })) }
+        // The chips under the search field (built with the list, refilled on every change: counts, folders).
+        val fresh = !(list != null && listTab == tab)
+        if (fresh) chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(8)) }
+        val chips = chipRow!!
+        chips.removeAllViews()
+        fun chipFor(key: String, name: String, shown: Boolean, onLong: (() -> Unit)? = null) {
+            if (!shown && chatFilter != key) return
+            val unread = all.filter { inChip(it, key) }.sumOf { it.unread }
+            val v = chip(if (unread > 0) "$name  $unread" else name, chatFilter == key, onLong) {
+                if (chatFilter != key) { chatFilter = key; list?.setSelection(0); render() } }
+            chips.addView(v)
+            // The chip shown stays in view (a folder at the row's far end, or the start of an RTL row).
+            if (chatFilter == key) v.post { v.requestRectangleOnScreen(android.graphics.Rect(0, 0, v.width, v.height), true) }
+        }
+        chipFor(CHIP_ALL, getString(R.string.chats_all), true)
+        for (c in ChatCategory.values()) chipFor("c:${c.name}", getString(categoryName(c)), cats.values.any { it == c })
+        for (f in sort.folders) chipFor("f:${f.id}", f.name, true) { folderMenu(f) }
+        chips.addView(chip("＋", false, null) { startActivity(Intent(this, FolderActivity::class.java)) }.apply {
+            contentDescription = getString(R.string.folder_new) })
         val compose = iconButton(R.drawable.ic_edit, getString(R.string.new_message), R.color.accent) {
             val f = EditText(this).apply { hint = getString(R.string.phone); inputType = InputType.TYPE_CLASS_PHONE }
             AlertDialog.Builder(this).setTitle(R.string.new_message).setView(FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(f) })
@@ -654,10 +689,65 @@ class MainActivity : Activity() {
             // A long press starts picking conversations; the actions for them come in a bar above the list.
             if (pickedChats == null) pickedChats = LinkedHashSet()
             toggleChat(convs[pos].thread)
-        }) { pos ->
+        }, below = if (fresh) android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; addView(chips) } else null) { pos ->
             if (pickedChats != null) toggleChat(convs[pos].thread) else openThread(convs[pos].address, convs[pos].thread)
         }
         chatSelectionBar(convs)
+    }
+
+    /** The Messages chip shown: [CHIP_ALL], "c:<category>" or "f:<folder id>". */
+    private var chatFilter = CHIP_ALL
+    private var chipRow: LinearLayout? = null
+
+    private fun categoryName(c: ChatCategory) = when (c) {
+        ChatCategory.PERSONAL -> R.string.chats_personal; ChatCategory.CODES -> R.string.chats_codes
+        ChatCategory.BANKING -> R.string.chats_banking; ChatCategory.OTHER -> R.string.chats_other
+    }
+
+    /** A chip of the Messages list: filled when [on]. */
+    private fun chip(text: String, on: Boolean, onLong: (() -> Unit)?, onClick: () -> Unit): TextView = label(text, if (on) R.color.background else R.color.text, 14f, bold = on).apply {
+        setSingleLine(); gravity = Gravity.CENTER; setPadding(dp(14), 0, dp(14), 0); minHeight = dp(36); minimumHeight = dp(36)
+        background = pressable(if (on) col(R.color.accent) else col(R.color.surface), if (on) R.color.background else R.color.accent)
+        layoutParams = LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(8) }
+        isClickable = true; isFocusable = true; isSelected = on
+        setOnClickListener { onClick() }
+        onLong?.let { l -> setOnLongClickListener { l(); true } }
+    }
+
+    /** A folder chip's long press: edit or delete the folder. */
+    private fun folderMenu(f: app.tether.client.model.ChatFolder) {
+        AlertDialog.Builder(this).setTitle(f.name)
+            .setItems(arrayOf(getString(R.string.folder_edit), getString(R.string.folder_delete))) { _, w ->
+                if (w == 0) startActivity(Intent(this, FolderActivity::class.java).putExtra(FolderActivity.EXTRA_ID, f.id))
+                else AlertDialog.Builder(this).setMessage(getString(R.string.folder_delete_confirm, f.name))
+                    .setPositiveButton(R.string.delete) { _, _ -> app.chatSort.remove(f.id); render() }
+                    .setNegativeButton(android.R.string.cancel, null).show()
+            }.show()
+    }
+
+    /**
+     * The picked chats' place: a category by hand (or back to automatic), and in or out of each folder (checked when
+     * every picked chat is in it).
+     */
+    private fun moveChats(picked: List<Conversation>) {
+        val sort = app.chatSort
+        val threads = picked.map { it.thread }
+        val cats = ChatCategory.values()
+        val folders = sort.folders
+        val names = cats.map { getString(R.string.move_to, getString(categoryName(it))) } + getString(R.string.chats_automatic) +
+            folders.map { f -> (if (threads.all { it in f.threads }) "✓ " else "") + getString(R.string.folder_named, f.name) } +
+            getString(R.string.folder_new_with)
+        AlertDialog.Builder(this).setTitle(R.string.move)
+            .setItems(names.toTypedArray()) { _, w ->
+                when {
+                    w < cats.size -> sort.move(threads, cats[w])
+                    w == cats.size -> sort.move(threads, null)
+                    w - cats.size - 1 < folders.size -> { val f = folders[w - cats.size - 1]; sort.setIn(f.id, threads, !threads.all { it in f.threads }) }
+                    else -> startActivity(Intent(this, FolderActivity::class.java).putExtra(FolderActivity.EXTRA_THREADS, threads.toLongArray()))
+                }
+                stopPicking()
+            }.setNegativeButton(android.R.string.cancel, null).show()
     }
 
     /** The conversations (threads) picked for acting on together, or null when the Messages list is not picking. */
@@ -709,11 +799,13 @@ class MainActivity : Activity() {
                 chatAction(R.drawable.ic_mark_read, getString(R.string.action_read)) { picked.forEach { s.markRead(it.thread) }; done() },
                 chatAction(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, getString(if (muted) R.string.unmute else R.string.mute)) {
                     picked.forEach { s.setMuted(it.thread, !muted) }; done() },
+                chatAction(R.drawable.ic_folder, getString(R.string.move)) { moveChats(picked) },
                 chatAction(R.drawable.ic_block, getString(if (blocked) R.string.unblock else R.string.block)) {
                     picked.map { it.address }.distinct().forEach { s.setBlocked(it, !blocked) }; done() },
                 chatAction(R.drawable.ic_delete, getString(R.string.delete), R.color.bad) {
                     AlertDialog.Builder(this@MainActivity).setMessage(getString(R.string.delete_chats_confirm, picked.size))
-                        .setPositiveButton(R.string.delete) { _, _ -> picked.forEach { s.deleteConversation(it.thread) }; done() }
+                        .setPositiveButton(R.string.delete) { _, _ -> picked.forEach { s.deleteConversation(it.thread) }
+                            app.chatSort.forget(picked.map { it.thread }); done() }
                         .setNegativeButton(android.R.string.cancel, null).show()
                 },
             ).forEach { a -> a.isEnabled = picked.isNotEmpty(); a.alpha = if (a.isEnabled) 1f else 0.38f; addView(a, LinearLayout.LayoutParams(0, -2, 1f)) }
@@ -1136,6 +1228,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val SELECTION_TAG = "selection"
+        private const val CHIP_ALL = "all"
         const val EXTRA_TAB = "tab"; const val EXTRA_NUMBER = "number"
         const val TAB_RECENTS = 0; const val TAB_CONTACTS = 1; const val TAB_KEYPAD = 2; const val TAB_MESSAGES = 3; const val TAB_LINK = 4
         private val TAB_NAMES = listOf(R.string.tab_recents, R.string.tab_contacts, R.string.tab_keypad, R.string.tab_messages, R.string.tab_link)

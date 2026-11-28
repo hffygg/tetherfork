@@ -82,6 +82,8 @@
     <string name="me">من</string>
     <string name="message">پیام</string>
     <string name="message_number">پیام به %1$s</string>
+    <string name="missed_calls_n">تماس‌های بی‌پاسخ: %1$d</string>
+    <string name="new_messages_n">پیام‌های تازه: %1$d</string>
     <string name="missed_call">تماس بی‌پاسخ</string>
     <string name="mobile_data">داده تلفن همراه</string>
     <string name="move_here">انتقال به اینجا</string>
@@ -252,4 +254,27 @@
     <string name="update_err_not_this_app">فایل دانلودشده نسخهٔ جدیدتری از این برنامه نیست و پاک شد.</string>
     <string name="update_err_other_key">این نسخه از برنامه با کلیدی غیر از کلید انتشار امضا شده است (دستی ساخته شده یا نسخهٔ آزمایشی است)، پس نمی‌شود آن را از داخل برنامه به‌روز کرد. نسخهٔ منتشرشده را دستی از GitHub نصب کنید.</string>
     <string name="update_err_install">اندروید به‌روزرسانی را نصب نکرد. دوباره امتحان کنید یا آن را از GitHub Releases نصب کنید.</string>
+    <string name="chats_all">همه</string>
+    <string name="chats_personal">شخصی</string>
+    <string name="chats_codes">کدها</string>
+    <string name="chats_banking">بانکی</string>
+    <string name="chats_other">سایر</string>
+    <string name="chats_automatic">دسته‌بندی خودکار (بر اساس فرستنده)</string>
+    <string name="move">انتقال</string>
+    <string name="move_to">انتقال به %1$s</string>
+    <string name="folder_named">پوشه: %1$s</string>
+    <string name="folder_new_with">پوشهٔ تازه با این‌ها…</string>
+    <string name="folder_new">پوشهٔ تازه</string>
+    <string name="folder_edit">ویرایش پوشه</string>
+    <string name="folder_delete">حذف پوشه</string>
+    <string name="folder_delete_confirm">پوشهٔ «%1$s» حذف شود؟ گفتگوهایش می‌مانند.</string>
+    <string name="folder_name">نام</string>
+    <string name="folder_name_hint">خانواده، کار…</string>
+    <string name="folder_name_needed">برای پوشه نامی بنویسید</string>
+    <string name="folder_by_type">و هر گفتگویی که</string>
+    <string name="folder_contacts">از یک مخاطب است</string>
+    <string name="folder_others">از مخاطبان نیست</string>
+    <string name="folder_unread">خوانده نشده است</string>
+    <string name="folder_include">گفتگوهای این پوشه</string>
+    <string name="folder_no_chats">هنوز گفتگویی نیست.</string>
 </resources>
