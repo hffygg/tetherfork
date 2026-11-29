@@ -2,23 +2,25 @@
 
 ## Unreleased
 
-- Merged the original project's 1.3.2 release. Its last changes are to the iPhone app's tests and CI only, so
-  nothing changes in the Android apps (this fork stays 1.4.0).
+## 1.4.3 — 2026-11-29
+
+- Android client: **Contacts tab redesign.** Contacts are grouped under alphabet headings (A–Z, Persian letters in
+  Persian alphabet order, and `#`), each section and Favourites inside its own rounded card with quick Call and Message
+  buttons, a vertical fast-scroll alphabet rail with a floating letter bubble, and long-press bulk selection (Star /
+  Unstar, Copy, Block / Unblock, plus Call / Message / Edit for a single contact). A renamed contact moves to its new
+  place at once.
+- Android phone, on top of the original project's call screen: **Take the call here** for a call bridged to a
+  client (its audio comes back to the phone; the client can move it back), a **silent incoming pop-up** (Telecom
+  already plays the ringtone; the channel's own sound played just before it), and once the call screen has been shown
+  the call notification stays in the bar without popping up over the screen again.
 - Merged the original project's 1.3.1 and later (46 commits): their takes on this fork's work (USSD through the
   dialer only after a carrier refuses the background API twice in a row; scheduled texts more than an hour late marked
   "missed" instead of sent late), their own call screen on the Android phone (mute, keypad, hold / swap, audio route,
   call waiting, SIM choice, proximity), a clearer main screen (setup steps, Home, Pairing, Settings, Help), the call
   volume kept across restarts, Turkish, the client's microphone wait (#54) and many tests. The iPhone parts are left
   out.
-- Android phone, on top of the original project's call screen: **Take the call here** for a call bridged to a
-  client (its audio comes back to the phone; the client can move it back), a **silent incoming pop-up** (Telecom
-  already plays the ringtone; the channel's own sound played just before it), and once the call screen has been shown
-  the call notification stays in the bar without popping up over the screen again.
-- Android client: **Contacts tab redesign.** Contacts are grouped under alphabet headings (A–Z, Persian letters in
-  Persian alphabet order, and `#`), each section and Favourites inside its own rounded card with quick Call and Message
-  buttons, a vertical fast-scroll alphabet rail with a floating letter bubble, and long-press bulk selection (Star /
-  Unstar, Copy, Block / Unblock, plus Call / Message / Edit for a single contact). A renamed contact moves to its new
-  place at once.
+- Merged the original project's 1.3.2 release: its last changes are to the iPhone app's tests and CI only, so
+  nothing in the Android apps changes from it.
 
 ## 1.4.0 — 2026-11-28
 
