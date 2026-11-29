@@ -435,6 +435,13 @@ class ClientStateTest {
         assertEquals(listOf("amy Test"), s.contacts.map { it.name })
     }
 
+    @Test fun aRenamedContactMovesToItsPlaceAToZ() {
+        val items = JSONArray(listOf("Amy", "Bob", "Cat").mapIndexed { i, n -> JSONObject().put("id", i + 1).put("name", n) })
+        rx(T.CONTACTS_BATCH, JSONObject().put("items", items).put("more", false).put("full", true).put("version", "v1"))
+        s.updateContact(1, "Zara", emptyList(), emptyList())
+        assertEquals(listOf("Bob", "Cat", "Zara"), s.contacts.map { it.name })
+    }
+
     @Test fun aContactResultAlwaysResyncs() {
         rx(T.CONTACT_RESULT, JSONObject().put("ok", false).put("err", "x"))
         assertEquals(Problem.CONTACT_NOT_SAVED, s.problem?.kind)

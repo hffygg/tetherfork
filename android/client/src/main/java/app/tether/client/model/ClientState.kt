@@ -255,7 +255,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     fun updateContact(id: Long, name: String, phones: List<Phone>, emails: List<String>) {
         if (!requireLink()) return
-        contacts = contacts.map { if (it.id == id) it.copy(name = name, phones = phones, emails = emails) else it }
+        contacts = ContactOrder.sorted(contacts.map { if (it.id == id) it.copy(name = name, phones = phones, emails = emails) else it })
         rebuildIndex()
         link.send(T.CONTACT_UPDATE, JSONObject().put("id", id).put("name", name).put("phones", phonesJson(phones)).put("emails", JSONArray(emails)), expectReply = true)
     }
@@ -592,7 +592,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
                 contactsPageStart = !more
                 incomingContacts.addAll(b.optJSONArray("items").mapObjects(::contactOf))
                 if (!more) {
-                    contacts = incomingContacts.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                    contacts = ContactOrder.sorted(incomingContacts)
                     contactsVersion = b.optString("version")
                     incomingContacts = ArrayList()
                     rebuildIndex()
@@ -739,7 +739,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     fun load(o: JSONObject) {
         sms = o.optJSONArray("sms").mapObjects(::smsOf)
-        contacts = o.optJSONArray("contacts").mapObjects(::contactOf)
+        contacts = ContactOrder.sorted(o.optJSONArray("contacts").mapObjects(::contactOf))
         recents = o.optJSONArray("recents").mapObjects(::callEntryOf)
         contactsVersion = o.optString("contactsVersion")
         o.optJSONObject("readUpTo")?.let { r -> r.keys().forEach { k -> k.toLongOrNull()?.let { readUpTo[it] = r.optLong(k) } } }

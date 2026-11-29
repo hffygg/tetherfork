@@ -12,6 +12,9 @@
   client (its audio comes back to the phone; the client can move it back), a **silent incoming pop-up** (Telecom
   already plays the ringtone; the channel's own sound played just before it), and once the call screen has been shown
   the call notification stays in the bar without popping up over the screen again.
+- Android client: the Contacts tab (Favourites and All contacts) is always A to Z: a renamed contact moves to its new
+  place at once, accented letters sort with their letter (É with E), Persian names in alphabet order, and names that
+  start with a digit, an emoji or a symbol come after the letters.
 
 ## 1.4.0 — 2026-11-28
 
