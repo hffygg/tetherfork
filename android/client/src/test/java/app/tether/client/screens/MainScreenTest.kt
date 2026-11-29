@@ -201,6 +201,23 @@ class MainScreenTest {
         assertTrue(dialogTexts(d).contains(s(R.string.save)))
     }
 
+    @Test fun contactsShowAlphabetSectionsAndBulkSelection() {
+        tab(R.string.tab_contacts)
+        var l = list(a)
+        val rows = rowTexts(l).flatten()
+        assertTrue("alphabet headers A and B: $rows", rows.contains("A") && rows.contains("B"))
+        Screens.longTapRow(l, rowWith(l, "Ada Test"))
+        assertNull("a long press opens no menu", alert())
+        assertTrue(texts(a).toString(), has(a, s(R.string.recents_selected, 1)))
+        l = list(a)
+        tapRow(l, rowWith(l, "Bob Test"))
+        assertTrue(texts(a).toString(), has(a, s(R.string.recents_selected, 2)))
+        tap(byDesc(a, s(R.string.done_selecting)))
+        l = list(a)
+        tapRow(l, rowWith(l, "Bob Test"))
+        assertNotNull("selecting ended: a tap opens the contact menu again", alert())
+    }
+
     // ------------------------------------------------------------------ Keypad
 
     @Test fun theKeypadTypesDeletesAndClears() {

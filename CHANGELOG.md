@@ -12,6 +12,11 @@
   client (its audio comes back to the phone; the client can move it back), a **silent incoming pop-up** (Telecom
   already plays the ringtone; the channel's own sound played just before it), and once the call screen has been shown
   the call notification stays in the bar without popping up over the screen again.
+- Android client: **Contacts tab redesign.** Contacts are grouped under alphabet headings (A–Z, Persian letters in
+  Persian alphabet order, and `#`), each section and Favourites inside its own rounded card with quick Call and Message
+  buttons, a vertical fast-scroll alphabet rail with a floating letter bubble, and long-press bulk selection (Star /
+  Unstar, Copy, Block / Unblock, plus Call / Message / Edit for a single contact). A renamed contact moves to its new
+  place at once.
 
 ## 1.4.0 — 2026-11-28
 

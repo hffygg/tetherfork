@@ -23,6 +23,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -37,6 +38,7 @@ import app.tether.client.R
 import app.tether.client.link.BleCentral
 import app.tether.client.link.LinkService
 import app.tether.client.model.ChatCategory
+import app.tether.client.model.ContactsLayout
 import app.tether.client.model.Conversation
 import app.tether.client.model.RecentsLayout
 import app.tether.client.model.incoming
@@ -147,7 +149,7 @@ class MainActivity : Activity() {
         if (tab == TAB_RECENTS && i != TAB_RECENTS) app.state.markRecentsSeen()
         tab = i; query = ""; listTab = -1
         if (linkSection != null) { linkSection = null; watchLinkBack(false) }
-        if (picked != null || pickedChats != null) { picked = null; pickedChats = null; watchBack(false) }
+        if (picked != null || pickedChats != null || pickedContacts != null) { picked = null; pickedChats = null; pickedContacts = null; watchBack(false) }
         render()
     }
 
@@ -323,7 +325,7 @@ class MainActivity : Activity() {
         render()   // stays selecting with nothing picked (a day picked and unpicked again); ✕ or Back ends it
     }
 
-    private fun stopPicking() { picked = null; pickedChats = null; render() }
+    private fun stopPicking() { picked = null; pickedChats = null; pickedContacts = null; render() }
 
     /** The bar floating at the bottom of Recents while picking: ✕, how many, ⋮ (one call's menu), select all, delete. */
     private fun selectionBar(items: List<RecentsLayout.Item>) {
@@ -378,7 +380,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Android 12 and older; newer ones use watchBack()")
     override fun onBackPressed() {
-        if (picked != null || pickedChats != null) stopPicking()
+        if (picked != null || pickedChats != null || pickedContacts != null) stopPicking()
         else if (linkSection != null) closeLinkSection()
         else @Suppress("DEPRECATION") super.onBackPressed()
     }
@@ -522,18 +524,275 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ Contacts
 
+    /** The contacts picked for acting on together (their ids), or null when Contacts is not picking. */
+    private var pickedContacts: LinkedHashSet<Long>? = null
+    private var contactsScrolling = false
+
     private fun contacts() {
         val s = app.state
         val all = s.contacts.filter { Search.matches(query, listOf(it.name), it.phones.map { p -> p.n }) }
-        val favs = if (query.isBlank()) all.filter { it.starred } else emptyList()
-        val items = ArrayList<Any>()
-        if (favs.isNotEmpty()) { items += getString(R.string.favourites); items.addAll(favs); items += getString(R.string.all_contacts) }
-        items.addAll(all)
+        val items = ContactsLayout.build(all, getString(R.string.favourites), showFavourites = query.isBlank())
+        // Contacts removed meanwhile are no longer picked.
+        pickedContacts?.retainAll(s.contacts.mapTo(HashSet()) { it.id })
         val add = iconButton(R.drawable.ic_person_add, getString(R.string.new_contact), R.color.accent) { editContact(null) }
-        listScreen(getString(R.string.search), add, Rows(items) { it ->
-            if (it is String) label(upper(it), R.color.accent, 12f, bold = true).apply { setPadding(dp(4), dp(12), 0, dp(4)) }
-            else (it as Contact).let { c -> rowView(avatar(c.name, c.photo), (if (c.starred) "★ " else "") + c.name, c.phones.firstOrNull()?.let { p -> app.format(p.n) }, null) }
-        }) { pos -> (items[pos] as? Contact)?.let { contactMenu(it) } }
+        listScreen(getString(R.string.search), add, Rows(items) { item ->
+            when (item) {
+                is ContactsLayout.Item.Header -> contactHeader(item)
+                is ContactsLayout.Item.Line -> contactLine(item)
+            }
+        }, onLong = { pos ->
+            // A long press starts bulk selection (matching Recents and Messages).
+            val isLine = items.getOrNull(pos) is ContactsLayout.Item.Line
+            if (pickedContacts == null && isLine) { pickedContacts = LinkedHashSet(); toggleContactPick(items, pos) }
+            else toggleContactPick(items, pos)
+        }) { pos ->
+            if (pickedContacts != null) toggleContactPick(items, pos)
+            else (items.getOrNull(pos) as? ContactsLayout.Item.Line)?.let { contactMenu(it.contact) }
+        }
+        list?.selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)   // the cards ripple themselves
+        contactSelectionBar(all)
+        contactScrollAndIndex(items)
+    }
+
+    private fun toggleContactPick(items: List<ContactsLayout.Item>, pos: Int) {
+        val set = pickedContacts ?: return
+        val ids = ContactsLayout.idsOf(items, pos)
+        if (ids.isNotEmpty() && set.containsAll(ids)) set.removeAll(ids.toSet()) else set.addAll(ids)
+        list?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        render()
+    }
+
+    /** Section heading above a Contacts card: ★ Favourites or an alphabet letter (A–Z, Persian, #), with its count. */
+    private fun contactHeader(h: ContactsLayout.Item.Header): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(8), dp(14), dp(8), dp(6))
+        if (h.isFavourites) {
+            addView(android.widget.ImageView(context).apply { setImageDrawable(icon(R.drawable.ic_star, R.color.warn, 15)) },
+                LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(6) })
+        }
+        addView(label(if (h.isFavourites) upper(h.label) else h.label, R.color.accent, if (h.isFavourites) 13f else 14f, bold = true).apply {
+            if (h.isFavourites) letterSpacing = 0.06f
+            setPadding(0, 0, 0, 0)
+        }.weight())
+        addView(label(h.count.toString(), R.color.muted, 12f).apply { setPadding(dp(6), 0, 0, 0) })
+    }
+
+    /** One contact inside its alphabet or Favourites card: rounded corners, avatar/check ring, name, number, quick Call/Message. */
+    private fun contactLine(item: ContactsLayout.Item.Line): View {
+        val s = app.state
+        val c = item.contact
+        val picking = pickedContacts != null
+        val isPicked = pickedContacts?.contains(c.id) == true
+        val r = dp(18).toFloat()
+        val radii = when (item.pos) {
+            ContactsLayout.Pos.ONLY -> floatArrayOf(r, r, r, r, r, r, r, r)
+            ContactsLayout.Pos.FIRST -> floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            ContactsLayout.Pos.LAST -> floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+            ContactsLayout.Pos.MIDDLE -> floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
+        }
+        val body = GradientDrawable().apply {
+            cornerRadii = radii
+            setColor(if (isPicked) mix(col(R.color.surface), col(R.color.accent), 0.2f) else col(R.color.surface))
+        }
+        val mask = GradientDrawable().apply { cornerRadii = radii; setColor(col(R.color.text)) }
+        val primary = c.phones.firstOrNull()
+        val subtitle = when {
+            primary != null && c.phones.size > 1 -> "${app.format(primary.n)} · +${c.phones.size - 1}"
+            primary != null -> app.format(primary.n)
+            c.emails.isNotEmpty() -> c.emails.first()
+            else -> null
+        }
+        val pic: View = if (picking) android.widget.ImageView(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                if (isPicked) setColor(col(R.color.accent)) else setStroke(dp(2), col(R.color.muted))
+            }
+            if (isPicked) setImageDrawable(icon(R.drawable.ic_check, R.color.background, 22))
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(12) }
+        } else avatar(c.name, c.photo, 42)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.RippleDrawable(rippleColor(R.color.text), body, mask)
+            if (item.pos == ContactsLayout.Pos.MIDDLE || item.pos == ContactsLayout.Pos.LAST)
+                addView(View(context).apply { setBackgroundColor(col(R.color.background)) },
+                    LinearLayout.LayoutParams(-1, dp(1)).apply { marginStart = dp(68) })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(10), dp(10), dp(10)); minimumHeight = dp(64)
+                addView(pic)
+                val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                texts.addView(label((if (c.starred) "★ " else "") + c.name, R.color.text, 16f).apply {
+                    setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, 0)
+                })
+                subtitle?.let { sub ->
+                    texts.addView(label(sub, R.color.muted, 13f).apply {
+                        setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0)
+                        if (primary != null) textDirection = View.TEXT_DIRECTION_LTR
+                    })
+                }
+                addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+                if (!picking && primary != null) {
+                    addView(quickContactIcon(R.drawable.ic_call, getString(R.string.call_number, app.format(primary.n)), R.color.ok) {
+                        app.dial(primary.n, s.defaultSub)
+                    })
+                    addView(quickContactIcon(R.drawable.ic_chat, getString(R.string.message_number, app.format(primary.n)), R.color.accent) {
+                        openThread(primary.n)
+                    })
+                }
+            })
+            isSelected = isPicked
+        }
+    }
+
+    /** Compact non-focusable quick action inside a contact card row so tapping elsewhere still opens the row. */
+    private fun quickContactIcon(iconId: Int, desc: String, colorId: Int, onClick: () -> Unit): View =
+        android.widget.ImageView(this).apply {
+            setImageDrawable(icon(iconId, colorId, 20)); scaleType = android.widget.ImageView.ScaleType.CENTER
+            contentDescription = desc; isClickable = true; isFocusable = false; isFocusableInTouchMode = false
+            background = android.graphics.drawable.RippleDrawable(rippleColor(colorId), null, round(R.color.text, 38))
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(2) }
+            setOnClickListener { onClick() }
+        }
+
+    /**
+     * Samsung Contacts-style floating letter bubble + trailing A–Z / Persian fast-scroll index rail.
+     * Dragging or tapping on the rail jumps straight to that alphabet section.
+     */
+    private fun contactScrollAndIndex(items: List<ContactsLayout.Item>) {
+        val frame = listFrame ?: return
+        (0 until frame.childCount).map(frame::getChildAt).filter { it.tag == INDEX_TAG }.forEach(frame::removeView)
+        val bubble = dayBubble ?: label("", R.color.accent, 18f, bold = true).apply {
+            gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER; maxLines = 1
+            setPadding(dp(20), dp(10), dp(20), dp(10)); alpha = 0f; elevation = dp(6).toFloat()
+            background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(col(R.color.surface)); setStroke(dp(1), col(R.color.background)) }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            frame.addView(this, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
+            dayBubble = this; contactsScrolling = false; bubbleShown = false
+        }
+        fun showBubble(sec: String) {
+            bubble.text = sec
+            bubble.removeCallbacks(bubbleFade)
+            if (bubbleShown) return
+            bubbleShown = true
+            bubble.animate().cancel(); bubble.animate().alpha(1f).setDuration(120).start()
+        }
+        fun scheduleFade() { bubble.removeCallbacks(bubbleFade); bubble.postDelayed(bubbleFade, 800) }
+        list?.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(v: android.widget.AbsListView, state: Int) {
+                contactsScrolling = state != android.widget.AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+                if (contactsScrolling) ContactsLayout.sectionAt(items, v.firstVisiblePosition)?.let(::showBubble) else scheduleFade()
+            }
+            override fun onScroll(v: android.widget.AbsListView, first: Int, visible: Int, total: Int) {
+                if (contactsScrolling) ContactsLayout.sectionAt(items, first)?.let(::showBubble)
+            }
+        })
+        val sections = ContactsLayout.indexPositions(items)
+        if (sections.size < 2) {
+            list?.apply { setPaddingRelative(0, 0, 0, 0); isVerticalScrollBarEnabled = true }
+            return
+        }
+        // The rail replaces the list's own scroll bar, which would otherwise be drawn over the cards' edge.
+        list?.apply { clipToPadding = false; setPaddingRelative(0, 0, dp(28), 0); isVerticalScrollBarEnabled = false }
+        val textSizeSp = if (sections.size > 24) 9.5f else 11f
+        val rail = LinearLayout(this).apply {
+            tag = INDEX_TAG; orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(3), dp(6), dp(3), dp(6)); elevation = dp(4).toFloat()
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(col(R.color.surface)); alpha = 215 }
+            for ((key, _) in sections) {
+                addView(label(key, R.color.muted, textSizeSp, bold = true).apply {
+                    gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    setPadding(dp(2), dp(1), dp(2), dp(1)); includeFontPadding = false
+                }, LinearLayout.LayoutParams(dp(20), -2))
+            }
+            var lastIdx = -1
+            setOnTouchListener { v, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                        val h = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1)
+                        val rel = ((ev.y - v.paddingTop) / h).coerceIn(0f, 0.9999f)
+                        val idx = (rel * sections.size).toInt().coerceIn(0, sections.lastIndex)
+                        val (sec, targetPos) = sections[idx]
+                        if (idx != lastIdx) {
+                            lastIdx = idx
+                            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            list?.setSelection(targetPos)
+                        }
+                        showBubble(sec)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        lastIdx = -1; scheduleFade(); true
+                    }
+                    else -> false
+                }
+            }
+        }
+        frame.addView(rail, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(2) })
+    }
+
+    /**
+     * While picking contacts: the search row gives way to a bar (✕, how many, select all) and a row of actions for the
+     * picked contacts: Star / Unstar, Copy, Block / Unblock, plus Call / Message / Edit when one contact is picked.
+     */
+    private fun contactSelectionBar(visible: List<Contact>) {
+        val box = listFrame?.parent as? LinearLayout ?: return
+        (0 until box.childCount).map(box::getChildAt).filter { it.tag == SELECTION_TAG }.forEach(box::removeView)
+        val search = box.getChildAt(0).takeIf { it !== listFrame }
+        val set = pickedContacts
+        watchBack(set != null)
+        search?.visibility = if (set == null) View.VISIBLE else View.GONE
+        if (set == null) return
+        val s = app.state
+        val chosen = s.contacts.filter { it.id in set }
+        val allIds = visible.map { it.id }
+        val allPicked = allIds.isNotEmpty() && set.containsAll(allIds)
+        fun bar() = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(col(R.color.surface)) }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), 0); background = bar()
+            addView(iconButton(R.drawable.ic_close, getString(R.string.done_selecting)) { stopPicking() })
+            addView(label(getString(R.string.recents_selected, set.size), size = 16f, bold = true).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(4), 0, 0, 0) }.weight())
+            addView(iconButton(R.drawable.ic_select_all, getString(if (allPicked) R.string.select_none else R.string.select_all),
+                if (allPicked) R.color.accent else R.color.text) { if (allPicked) set.clear() else set.addAll(allIds); render() })
+        }
+        val one = chosen.singleOrNull()
+        val onePhone = one?.phones?.firstOrNull()
+        val allStarred = chosen.isNotEmpty() && chosen.all { it.starred }
+        val phones = chosen.mapNotNull { it.phones.firstOrNull()?.n }.distinct()
+        val allBlocked = phones.isNotEmpty() && phones.all { s.isBlocked(it) }
+        fun done() { stopPicking() }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4)); background = bar()
+            listOfNotNull(
+                onePhone?.let { p -> chatAction(R.drawable.ic_call, getString(R.string.call)) { app.dial(p.n, s.defaultSub); done() } },
+                onePhone?.let { p -> chatAction(R.drawable.ic_chat, getString(R.string.message)) { openThread(p.n); done() } },
+                chatAction(if (allStarred) R.drawable.ic_star else R.drawable.ic_star_border,
+                    getString(if (allStarred) R.string.unstar else R.string.star),
+                    if (allStarred) R.color.warn else R.color.text) {
+                    chosen.forEach { s.setStarred(it.id, !allStarred) }; done()
+                },
+                chatAction(R.drawable.ic_copy, getString(R.string.copy)) {
+                    val text = chosen.joinToString("\n") { c ->
+                        val nums = c.phones.joinToString(", ") { app.format(it.n) }
+                        if (nums.isNotEmpty()) "${c.name}: $nums" else c.name
+                    }
+                    copy(text); done()
+                },
+                if (phones.isNotEmpty()) chatAction(R.drawable.ic_block, getString(if (allBlocked) R.string.unblock else R.string.block)) {
+                    phones.forEach { s.setBlocked(it, !allBlocked) }; done()
+                } else null,
+                one?.let { c -> chatAction(R.drawable.ic_edit, getString(R.string.edit)) { done(); editContact(c) } },
+            ).forEach { a -> a.isEnabled = chosen.isNotEmpty(); a.alpha = if (a.isEnabled) 1f else 0.38f; addView(a, LinearLayout.LayoutParams(0, -2, 1f)) }
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; tag = SELECTION_TAG; setPadding(0, dp(4), 0, dp(6))
+            addView(head, LinearLayout.LayoutParams(-1, dp(52)))
+            addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
+        box.addView(wrap, 0)
     }
 
     private fun contactMenu(c: Contact) {
@@ -1284,6 +1543,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val SELECTION_TAG = "selection"
+        private const val INDEX_TAG = "index"
         private const val CHIP_ALL = "all"
         const val EXTRA_TAB = "tab"; const val EXTRA_NUMBER = "number"
         const val TAB_RECENTS = 0; const val TAB_CONTACTS = 1; const val TAB_KEYPAD = 2; const val TAB_MESSAGES = 3; const val TAB_LINK = 4
