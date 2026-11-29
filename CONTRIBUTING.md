@@ -36,7 +36,8 @@ Docs, translations (English / Persian) and device reports are as welcome as code
    ```bash
    tools/test-all.sh
    ```
-   With the Android phone attached, also `tools/device-test.sh` (test line only, no real calls).
+   With the Android phone attached, also `tools/device-test.sh` (test line only, no real calls), and for a change
+   to the phone's own call screen or dial pad `tools/device-test.sh --ui` (it taps the screen; keep the phone unlocked).
 2. A change to the wire format updates `protocol/PROTOCOL.md`, the Kotlin implementation and, for crypto or framing,
    the vectors and the message fixtures in `protocol/fixtures/`.
 3. A new message type: a `T` constant in `android/core/.../core/Messages.kt`, its handler in `Hub.onMessage`, the
@@ -46,7 +47,9 @@ Docs, translations (English / Persian) and device reports are as welcome as code
 5. Never commit personal data: phone numbers, device ids, team ids, keys or logs from your phones. Local values go
    in the git-ignored files listed in BUILD.md; `tools/check-private.sh` checks your change against them.
 6. User-facing text comes in English and Persian (`android/app/src/main/res/values*`,
-   `android/client/src/main/res/values*`).
+   `android/client/src/main/res/values*`). Turkish is best effort and kept up to date by its translator: a new string
+   needs no Turkish (it shows in English), but a Turkish string must keep the English placeholders
+   (`python3 tools/check-translations.py`; the Android side also runs as each app's `TranslationsTest`).
 
 ## Done means everything is updated
 
@@ -86,7 +89,8 @@ contributors from outside, CI starts once a maintainer has looked at the change.
 4. **CI and release workflows** change only in a pull request of their own that says why. A workflow must never run
    code from a pull request with secrets (`pull_request`, never `pull_request_target`), and must not move off the
    runners the release builds on without a reason.
-5. **Test it.** `tools/test-all.sh` passes; a bug fix comes with a test that fails without it; UI changes show
+5. **Test it.** `tools/test-all.sh` passes; a bug fix comes with a test that fails without it; a new screen or flow
+   comes with a screen test ([docs/TESTING.md](docs/TESTING.md#screen-tests-android)); UI changes show
    screenshots in English and Persian; say on which devices or simulators you tried it.
 6. **No personal data or accounts** in the change: phone numbers, logs from real phones,
    profiles, keystores, passwords or tokens (`tools/check-private.sh`).

@@ -27,13 +27,15 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v6
-      - name: Unit tests, lint, release builds
+      - name: Unit tests, coverage reports, lint, release builds
         working-directory: android
         run: >
           ./gradlew --console=plain
-          :core:testDebugUnitTest :app:testDebugUnitTest :helper:testDebugUnitTest :client:testDebugUnitTest
+          :core:jacocoDebugReport :helper:jacocoDebugReport :app:jacocoDebugReport :client:jacocoDebugReport
           :app:lintRelease :client:lintRelease
           :app:assembleRelease :helper:assembleRelease :client:assembleRelease
+      - name: Coverage floors (Android)
+        run: python3 tools/check-coverage.py --android
       - name: Test reports
         if: failure()
         uses: actions/upload-artifact@v7
@@ -86,7 +88,8 @@ jobs:
       - run: git diff --check $(git hash-object -t tree /dev/null) HEAD -- .
       - run: sh -n tools/dbg.sh && sh -n tools/lib.sh
       - run: sudo apt-get install -y zsh >/dev/null && zsh -n tools/device-test.sh && zsh -n tools/test-all.sh && zsh -n tools/release.sh
-      - run: python3 tools/check-docs-links.py
+      - run: python3 tools/android-ui.py selftest && python3 tools/check-docs-links.py
+      - run: python3 tools/check-features.py && python3 tools/check-features.py selftest && python3 tools/check-coverage.py selftest
       - run: zsh tools/check-private.sh --all
       # The theme and identity guardrails (CONTRIBUTING.md, "Design rules"); on a pull request from outside the
       # project also what it may not touch. Pull requests by the owner, members and collaborators may change the
@@ -100,6 +103,7 @@ jobs:
             git fetch --no-tags --depth=200 origin "${{ github.base_ref }}"
             git fetch --no-tags --deepen=200 origin HEAD 2>/dev/null || true
             python3 tools/check-guardrails.py --base "origin/${{ github.base_ref }}"
+            python3 tools/check-coverage.py --check-monotonic --base "origin/${{ github.base_ref }}"
           else
             python3 tools/check-guardrails.py
           fi

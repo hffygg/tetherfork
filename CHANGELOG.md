@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Merged the original project's 1.3.1 and later (46 commits): their takes on this fork's work (USSD through the
+  dialer only after a carrier refuses the background API twice in a row; scheduled texts more than an hour late marked
+  "missed" instead of sent late), their own call screen on the Android phone (mute, keypad, hold / swap, audio route,
+  call waiting, SIM choice, proximity), a clearer main screen (setup steps, Home, Pairing, Settings, Help), the call
+  volume kept across restarts, Turkish, the client's microphone wait (#54) and many tests. The iPhone parts are left
+  out. On top of their call screen: "Take the call here", and the silent / quiet call notification (below).
+
 ## 1.4.0 — 2026-11-28
 
 - **Scheduled texts** (both apps). In a chat, type a text and hold Send: later today, tonight, tomorrow morning or any
@@ -214,12 +221,182 @@ in the original project's 1.2.5, below, plus these changes:
     The call banner and the error banner show a ripple when tapped.
   - Link: the data SIM is a row of choices with the chosen one filled; the quieter actions use quieter styles.
 
-## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.0)
+## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.1 and later)
 
 The sections below are the original project's releases since 1.2.5, merged into this fork (its iPhone parts do not
 apply here). Where both changed the same thing, this fork keeps its own version: one silent call does not stop call
 audio for good (two in a row do), and the four client fixes listed above (call sounds while dialing, smoother gaps,
 Sent / Delivered, the full-screen notification warning) sit on top of the original project's client.
+
+## Original project, after 1.3.1 (not released yet)
+
+### Android phone: a clearer main screen
+
+- Setup goes one step at a time: a progress bar, the next step with a short explanation and its one button at the
+  bottom, the other steps as a list with ticks, and **Later** (Home then shows **Finish setup**). Settings is reachable
+  from the first step, for the language (#40, thanks @amirhesamabdi).
+- Home shows the status first (ready for calls, linked, waiting, not paired) and, as banners with their fix, what stands
+  between the phone and call audio. Then **Keypad and recent calls**, the paired devices and call audio as two values,
+  **This phone** (each SIM's carrier, network type and signal, and the battery), the microphone setting, the version and
+  a link to the project on GitHub (#40).
+- Pairing, Settings and **Help and diagnostics** are their own screens. Pairing shows the QR code with its countdown, the
+  paired devices with Unpair, and a short success screen when a device pairs. Settings has the microphone choice with
+  clearer names (**Kept out of the call**, **Muted**, **Left on**), the call-screen switch, updates, and **Language**
+  (the phone's, English, Persian or Turkish; Tether also appears in Android 13's per-app language list). Help and diagnostics has
+  the audio helper, Wireless and TCP debugging, the self-test, the link log, the problem report and links to GitHub.
+  Nothing of the old screen is gone; the guides name the new places (#40).
+
+### Android client
+
+- Microphone capture during a call now waits for the foreground service's microphone promotion to succeed, retries
+  from a visible screen when started from the background or after granting permission mid-call, and keeps one recorder
+  through cleanup (#54, thanks @Shabdin-A).
+
+### Tests
+
+- iPhone UI tests (`ios/TetherUITests`, the TetherUI scheme): the real screens driven in the Simulator with the demo
+  data, every tab and the flows people use (opening a conversation, search, selection, a bubble's menu, compose,
+  contacts, Recents, the Keypad and the call screen, the Link tab, pairing, the problem report, call links, Persian).
+  Run by `tools/test-all.sh` and CI.
+- Android phone Hub end-to-end tests (`HubCallsTest`, `HubTextsTest`, `HubContactsTest`, `HubSyncTest`, `HubToolsTest`),
+  data-layer repository tests (`SmsRepoTest`, `ContactsRepoTest`, `DeviceRepoTest`, `ListsRepoTest`), expanded
+  helper, Android client and iPhone app / `TetherCore` unit tests, a feature-to-test map (`protocol/features.json`,
+  checked by `tools/check-features.py`), and monotonic line-coverage floors (`tools/coverage-floors.json`, checked by
+  `tools/check-coverage.py`).
+- Screen tests for both Android apps, on the JVM (Robolectric, no emulator) in the existing unit-test tasks: every
+  screen in both manifests opens in English, Persian and Turkish without a crash, and the phone's main screen, dial
+  pad, call screen, call and missed-call notifications and every tab and sub-screen of the Android client are driven
+  tap by tap, including a tap on a conversation opening it, link colours in sent texts (#34) and a refused call
+  notification (#43).
+- `tools/device-test.sh --ui` checks the Android phone's own screens on the test line in one command: answer from
+  the notification, the call screen's buttons, Mute, keypad tones, call waiting (Hold and answer, Swap), both calls
+  ended, the dial pad. Buttons are found in every app language; skipped when the phone is locked. Swap is checked
+  by Telecom's active call (both test calls look the same on screen), and the `fake_end` hook ends the newest test
+  call still up, so with call waiting a second use ends the other one (it used to leave it up and still say "ended").
+
+### iPhone
+
+- Active calls are reconciled when `call.list` arrives after a reconnect so calls that ended while the link was down no
+  longer keep extensions limited to in-call message sizes.
+- Messages: tapping a conversation opens it again. Since 1.3.1 the list kept its selection mode switched on, so a tap
+  selected the conversation instead of opening it.
+- Call links (`tel:`, `tether://dial`): the confirmation question shows again (a pairing confirmation alert on the same
+  view had hidden it).
+- Favourites: tapping ⓘ now opens the contact details instead of dialing.
+- Keypad: tapping Call now reliably opens the call screen (its presentation state is tracked directly).
+
+### Languages
+
+- Turkish (Türkçe) in the Android app, the Android client and the iPhone app, best effort: a string not yet
+  translated shows in English. App names stay untranslated. Section titles in capitals follow the screen's language,
+  so Turkish gets "İ" (#39).
+
+## Original project 1.3.1 — 2026-11-29
+
+### Android phone
+
+- A call that ended could come back as a call "still going" for hours: a call event Android delivered just after the
+  call's removal registered it again under a new id. The phone then kept its call notification or the "No call audio"
+  notice, counted a call in the status, and kept trying to start the audio helper. Ended calls are no longer re-added,
+  late events for them are ignored, and any call Android itself no longer lists is ended.
+- The phone's own call screen, for calls on the phone itself (answered or dialed there, or with no client linked):
+  **Mute**, **Keypad** (tones), **Hold** / **Resume**, the call's duration, and the audio route (**Speaker**, or with
+  Bluetooth one button for phone, speaker and Bluetooth); the screen goes dark at the ear on the earpiece. A call
+  bridged to a client keeps Speaker and End and now says which device it is on.
+- Several calls: the screen and the call notification show the ringing call, else the active one (before, the first
+  call Android listed: possibly the held one or one that had just ended); call waiting offers **Hold and answer**,
+  **End and answer** and **Decline**; with a call on hold, **Swap**. A declined waiting call no longer leaves its
+  Answer / Decline notification behind.
+- A call dialed on the phone itself opens the call screen at once; Telecom's "show the call screen" opens it too; a
+  call that waits for a SIM ("ask every time" in another dialer) shows the SIMs to choose from. Decline and End in the
+  call notification no longer open the screen.
+- Carrier codes dialed in another dialer (`*123#`, Telecom ends them with `DIALED_MMI`) no longer open Tether's call
+  screen or notification over the phone's own answer.
+- Dial pad and recent calls (**Keypad and recent calls** at the top, `tel:` links, other apps' dial buttons, "show the
+  call log"): one Call button per SIM, voicemail on a long press of 1, carrier codes sent with their answer shown,
+  dialer secret codes (`*#*#…#*#*`). Before, it was a bare number field.
+- Missed calls: Tether, as the default phone app, now posts the missed-call notification itself (new **Missed calls**
+  channel) with **Call back**; opening the recent calls marks them seen.
+- Android 14+: the Setup card asks for full-screen notifications when Android has not allowed them (without them an
+  incoming call on the locked phone shows only a notification).
+- The call volume Tether lowers during a bridged call is put back even when the app's process ended during the call
+  (an update, a crash); before, later calls on the phone itself stayed at the lowest volume.
+
+### iPhone app: Messages and Contacts (thanks @ppouria)
+
+- Messages › **Edit** has **Select Messages** (with Select All): mark the selected conversations read or delete them
+  (from the Android phone too); **Read All** marks every text read (missed calls keep their badge); and an **Unread**
+  filter shows only unread conversations. Swiping a conversation the other way from Delete marks it read (#45).
+- Touch and hold a message: **Select Text** copies any part of it; **Forward** puts it into a new text; **Select**
+  picks several messages to delete (from the Android phone too), copy or forward together (#46).
+- Reaction texts (`Loved “…”`, `Reacted 🎉 to “…”` and their removals, in Apple's English wording) show as reactions
+  on the message they quote; one that matches no message stays a normal text. Double-tap a message, or touch and hold
+  it › **React**, to send one of six reactions. SMS has no reactions, so it is sent as that text; a confirmation says
+  so and about how many SMS it takes. Deleting a message deletes the reaction texts shown on it (#41, #48).
+- Contacts › **+** › **Import from iPhone** adds this iPhone's contacts to the Android phone. iOS asks what the app may
+  read (all contacts, or on iOS 18 only chosen ones); contacts whose number (or, without one, e-mail address) the
+  Android phone already has are skipped. Names, numbers and e-mail addresses are copied, one `contact.add` at a time,
+  over the link only. Google contacts are included when the account syncs contacts on the iPhone (#42, #47).
+- No wire change. The Android client: it already selects conversations, texts and part of a text; Read All, the
+  Unread filter, forwarding and reactions are not in it yet (these pull requests were for the iPhone). Contact import
+  is iPhone only: the client runs on an Android phone, which has its own Contacts app and accounts.
+- Call audio on a phone where no inject method opens (a Galaxy A14 4G: no Telephony Tx output, no call-audio
+  interception API): the phone's own microphone was still muted with Samsung's key in the default setting, so the far
+  end heard nothing at all. It now stays on in such calls, so the far end hears the phone's own microphone (#34).
+- Call audio on Qualcomm phones other than Samsung's, and on unknown chips: the voice-call stream is no longer muted
+  during a bridged call. In a call Android caps every other sound by that volume, so the iPhone's voice went into the
+  call at zero with every inject method (a Honor 200 heard `policy_mix` in its self-test and nothing in bridged calls).
+  The phone's earpiece is held at its lowest call volume instead, as on Samsung's Qualcomm phones (#37).
+- Android phone and Android client, link log: a link that ends with "framing: zero-length record" now says what
+  surrounded it (the record before it, how many of the waiting bytes are zero), to tell a zero-filled Bluetooth packet
+  from a stream that lost bytes (#50).
+- With "Show this phone's call screen while a call is on the iPhone" off, answering or dialing a call from the iPhone
+  or the client crashed the Android phone app (a Galaxy A72, Android 14: Android 12+ refuses a call-style notification
+  without a full-screen pop-up). The link dropped, the call stayed on the phone and the link came back only after it.
+  The call notification is then the plain one with the same buttons, and a refused notification can no longer end the
+  app (#43).
+- **One silent call no longer takes call audio away for good.** A call whose downlink read only zeros for 6 s marked
+  the phone as "gives no call audio", although a far end that says nothing at the start of a VoLTE call gives exact
+  zeros too. Now such a call goes back to the phone after 15 s for that call only, the next call is bridged again, and
+  the phone is remembered as giving no call audio only after 2 such calls in a row (a call that heard audio sets the
+  count back; a reinstall tries again) (#44). Thanks @hffygg.
+- The audio helper's row in Setup says why the helper did not start, Start answers in a toast, and while it keeps
+  failing the row offers to pair Wireless debugging again (#44). Thanks @hffygg.
+- **Carrier codes for carriers that refuse Android's USSD API.** Codes still go through Android's background API
+  first (it needs no screen and works while the phone is locked). Once a SIM's carrier has refused it twice in a row,
+  and Wireless debugging is paired, that SIM's codes are dialed as the phone's own dialer does and the answer is read
+  from the phone's USSD dialog; a carrier menu then stays open and can be answered from the Android client
+  (`ussd.reply` / `ussd.cancel`, protocol §5). Never both for one code (#44). Thanks @hffygg.
+- **Scheduled texts** (from the Android client): the phone keeps the text and sends it at its time with an alarm, also
+  with no client connected and after a restart; a text whose time passed more than an hour ago while the phone was
+  off is not sent late but marked "missed". Test clients can never schedule. Exact alarms are allowed through Tether's
+  adb at setup (Android 12+) (#44). Thanks @hffygg.
+- Bluetooth tethering is also recognised on phones whose Bluetooth tethering interface is `bnep*` or `pan*`, or whose
+  Bluetooth service reports `isTetheringOn`; Share VPN then lists that address as Bluetooth. The Wireless debugging
+  step in Setup says that it pairs Tether with this same phone, to type the code while it is on screen, and in Persian
+  names the English menu items (#49). Thanks @ketabchi-ar.
+
+### Android client
+
+- Scheduled texts: hold Send, pick later today, tonight, tomorrow morning or a date and time; they show as dashed
+  bubbles in the chat and in a Scheduled list (send now, change, delete) (#44).
+- Chat categories (Personal, Codes, Banking, Other, sorted by sender and content, English and Persian) and folders of
+  one's own as chips above the Messages list: arranged by dragging, built-in ones hidden, several chats moved in one
+  step; kept on this phone only (#44).
+- Reply and Cancel for a carrier menu left open on the Android phone; "Sent" / "Delivered" under texts sent from the
+  client; missed calls and texts in their own notification groups; Link's Network, Pairing and Diagnostics as their own
+  pages; the full-screen-notification warning only while calls ring in Tether's own call screen (#44).
+- Calls dialed from the client play the ringback and the network's announcements from the start of dialing: the
+  connection was marked initialized after dialing, which put it back to "new" until the call was answered (#44).
+  Thanks @hffygg for all of these.
+
+### iPhone
+
+- No change in the app. Scheduled texts, carrier-menu replies and chat categories came from a contributor without an
+  iPhone and are tested on Android only; the iPhone app ignores the new messages and works as before (its menu replies
+  still go out as a new code). TetherCore knows them for SDK users and the contract tests: `MsgType.ussdReply`,
+  `ussdCancel`, `smsSchedule`, `smsUnschedule`, `smsScheduled`, `UssdReply`, `SmsSchedule`, `SmsUnschedule`,
+  `SmsScheduled`, `UssdResult.session`, `StatusBody.PhoneTools.schedule`.
 
 ## Original project 1.3.0 — 2026-11-28
 

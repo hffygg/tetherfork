@@ -32,12 +32,20 @@ step() {   # step <name> <command...>: runs it, keeps going on failure, prints t
 step "whitespace (git diff --check)" git diff --check HEAD
 step "script syntax" sh -c 'sh -n tools/dbg.sh && sh -n tools/lib.sh && zsh -n tools/device-test.sh && zsh -n tools/check-private.sh && zsh -n tools/release.sh'
 step "privacy scan (tracked changes)" tools/check-private.sh
+step "device-test --ui parsers (selftest)" python3 tools/android-ui.py selftest
+step "feature map" python3 tools/check-features.py
+step "feature map (selftest)" python3 tools/check-features.py selftest
+step "coverage checker (selftest)" python3 tools/check-coverage.py selftest
 step "docs links" python3 tools/check-docs-links.py
 step "guardrails (theme, identity)" python3 tools/check-guardrails.py
 
-gradle_tasks=(:core:testDebugUnitTest :app:testDebugUnitTest :helper:testDebugUnitTest :client:testDebugUnitTest)
-(( quick )) || gradle_tasks+=(:app:lintRelease :client:lintRelease :app:assembleRelease :helper:assembleRelease :client:assembleRelease)
+if (( quick )); then
+  gradle_tasks=(:core:testDebugUnitTest :app:testDebugUnitTest :helper:testDebugUnitTest :client:testDebugUnitTest)
+else
+  gradle_tasks=(:core:jacocoDebugReport :helper:jacocoDebugReport :app:jacocoDebugReport :client:jacocoDebugReport :app:lintRelease :client:lintRelease :app:assembleRelease :helper:assembleRelease :client:assembleRelease)
+fi
 step "Android (${#gradle_tasks} Gradle tasks)" sh -c "cd android && ./gradlew --console=plain ${gradle_tasks[*]}"
+(( quick )) || step "Android coverage floors" python3 tools/check-coverage.py --android
 
 print
 if (( ${#failed} )); then print "FAILED: ${(j:, :)failed}"; exit 1; fi

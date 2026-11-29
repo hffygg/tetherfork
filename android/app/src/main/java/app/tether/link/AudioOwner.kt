@@ -48,6 +48,13 @@ object AudioOwner {
     fun <C> showsPhoneScreen(showWhenBridged: Boolean, owner: C?, blocked: Boolean): Boolean =
         showWhenBridged || owner == null || blocked
 
+    /**
+     * Whether a call's audio is on the Android phone itself, so its own call screen offers everything a phone app does
+     * (mute, keypad, hold, audio route, proximity at the ear): nothing bridged now, and no client is to have it, or
+     * this phone gives no call audio. A call bridged to a client keeps the bridged screen (Speaker, End).
+     */
+    fun <C> onPhone(owner: C?, running: Boolean, blocked: Boolean): Boolean = !running && (owner == null || blocked)
+
     /** The name a client shows for "on …": the owning client's, else the Android phone's own. */
     fun where(ownerName: String?, phoneName: String): String = ownerName ?: phoneName
 

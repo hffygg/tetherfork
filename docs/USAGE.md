@@ -55,14 +55,30 @@ there is no way to put Tether in the button list of the Contacts app or to make 
   *Not Delivered* and is never sent twice by itself.
   For long texts split into several SMS parts, all parts must report success before the text is confirmed sent.
 - **Read state** is shared: reading on either phone marks the conversation read on both.
-- **Swipe** a conversation to delete, mute (no notifications) or block the sender. Deleting removes it from the
-  Android phone too.
+- **Swipe** a conversation to delete, mute (no notifications) or block the sender; swiping it the other way marks it
+  read. Deleting removes it from the Android phone too.
+- **Edit** (iPhone): *Select Messages* picks several conversations (or all) to mark them read or delete them;
+  *Read All* marks every conversation read (missed calls keep their badge); *Unread* shows only unread ones.
+- **Touch and hold** a message (iPhone): *Select Text* chooses and copies part of it, *Forward* puts it into a new
+  text, and *Select* picks several to delete, copy or forward together (deleting removes them from the Android phone
+  too).
+- **Reactions** (iPhone): SMS has none, so, as iPhones do, a reaction travels as a text such as `Loved “see you”`.
+  Tether shows such texts (English wording, `Reacted 🎉 to “…”` too) as a reaction on the quoted bubble. To react,
+  double-tap a bubble (or touch and hold it › *React*) and pick one of six; choosing yours again takes it back. A
+  confirmation shows that it is sent as a text and about how many SMS it takes (the quotes make it UCS-2, so long or
+  Persian messages take several). The other side sees that text, unless their messaging app shows it as a reaction.
+  Deleting a message also deletes the reaction texts shown on it.
 - Search finds names, numbers and message text.
 
 ## Contacts and Recents
 
 - Contacts: search (any notation of a number, Persian digits too), edit, add, delete numbers, favourites at the
   top. Edits are written to the Android phone's contacts and keep each number's account and label.
+- **Import from iPhone** (iPhone, Contacts › **+**): iOS asks what the app may read (all contacts, or on iOS 18 only
+  chosen ones; *Choose More Contacts…* adds to them later). Contacts the Android phone does not have yet are listed;
+  duplicates (same number, or the same e-mail address when there is no number) are skipped. Names, numbers and e-mail
+  addresses are saved on the Android phone as phone contacts (not into a Google account). Google contacts are included
+  when the account is added to the iPhone with *Contacts* on (Settings › Apps › Contacts › Contacts Accounts).
 - Recents: all calls with the SIM used, search, delete one or all, a *Missed* filter. Missed calls badge the tab and
   the app icon and post a notification, as Phone does. Blocked numbers never count.
 - Blocking a number blocks it on the Android phone (Android's own block list), so it is blocked whichever phone
@@ -121,3 +137,29 @@ then). Calls still ring on the Android phone meanwhile. See [TROUBLESHOOTING.md]
 
 The Android phone stays a normal phone: you can call and text on it as usual and the iPhone follows. A call
 answered on one is ended on the other's screen.
+
+## The Android phone on its own
+
+Tether is the Android phone's default phone app, so with the iPhone away (or not linked) the Android phone does what
+a phone app does:
+
+- **Call screen**: Mute, **Keypad** (tones for menus), **Hold** / **Resume**, the call's duration, and the audio
+  route: **Speaker** on and off, or with a Bluetooth headset or car connected one button that moves the call between
+  the phone, the speaker and Bluetooth. Held to your ear on the earpiece, the screen goes dark.
+- **Call waiting**: a second call shows the first beside it, with **Hold and answer** (where the first call can be
+  held) or **End and answer**, and **Decline**. With one call on hold, **Swap** switches between the two.
+- **Locked phone**: an incoming call opens the call screen over the lock screen; Answer in the call notification
+  does too, Decline and End there act without opening anything. On Android 14 and later, the app's setup asks
+  for full-screen notifications when Android has not allowed them.
+- **Dial pad and recent calls**: **Keypad and recent calls** at the top of the app, or any `tel:` link or other app's
+  "dial" button, opens Tether's dial pad, with one **Call** button per SIM on a dual-SIM phone. Tap a recent call to
+  put its number in the field; a long press on 1 calls voicemail, on 0 types +. A number Telecom asks a SIM for (a
+  call dialed in another app with "ask every time") shows the SIMs on the call screen.
+- **Carrier codes** (`*123#`) typed in Tether's dial pad are sent to the carrier and its answer is shown there. Codes
+  typed in the phone maker's own dialer are left to the phone's own telephony, which shows their answer itself;
+  Tether's call screen no longer opens over it.
+- **Missed calls** get a notification with **Call back**; opening the recent calls marks them seen.
+
+A call answered or dialed on the Android phone stays there when the iPhone links during the call; *Move here* on the
+iPhone moves it (see [Calls](#calls)). A call whose audio is on the iPhone keeps the plain screen (Speaker, End), with
+the device it is on.

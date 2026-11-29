@@ -35,7 +35,7 @@ class Ussd(private val ctx: Context) {
                     out.set(JSONObject().put("ok", true).put("text", response.toString())); done.countDown()
                 }
                 override fun onReceiveUssdResponseFailed(telephonyManager: TelephonyManager, request: String, failureCode: Int) {
-                    val why = if (failureCode == TelephonyManager.USSD_ERROR_SERVICE_UNAVAIL) "The network has no service for this code" else "The carrier refused the code"
+                    val why = if (failureCode == TelephonyManager.USSD_ERROR_SERVICE_UNAVAIL) "The network has no service for this code" else UssdRoute.REFUSED
                     out.set(JSONObject().put("ok", false).put("err", why)); done.countDown()
                 }
             }, Handler(Looper.getMainLooper()))
@@ -45,6 +45,38 @@ class Ussd(private val ctx: Context) {
         } catch (t: Throwable) {
             JSONObject().put("ok", false).put("err", t.message ?: t.javaClass.simpleName)
         }
+    }
+}
+
+/**
+ * Which way a SIM's codes go (pure, tested). Android's background API ([Ussd]) stays the default: it needs no screen
+ * and works while the phone is locked in a bag. A SIM whose carrier refused that API [REFUSALS] times in a row is
+ * remembered, and its codes are dialed as the phone's own dialer does ([UssdDialer], needs Tether's adb). An answer
+ * through the API sets the count back. Never both for one code: a code sent twice could buy a package twice.
+ */
+object UssdRoute {
+    const val REFUSED = "The carrier refused the code"
+    const val REFUSALS = 2
+
+    fun key(sub: Int?) = "ussd_refused_${sub ?: -1}"
+
+    /** Whether this SIM's codes are dialed: refused often enough, and Tether's adb can read the phone's dialog. */
+    fun dial(refusedInARow: Int, adb: Boolean) = adb && refusedInARow >= REFUSALS
+
+    /** The count after a background answer [r]: up on a refusal, 0 on an answer, unchanged otherwise (no service, a timeout). */
+    fun after(refusedInARow: Int, r: JSONObject): Int = when {
+        r.optBoolean("ok") -> 0
+        r.optString("err") == REFUSED -> refusedInARow + 1
+        else -> refusedInARow
+    }
+
+    /** What a client is told after a refusal ([count]: refusals in a row now, [adb]: Tether's adb is paired). */
+    fun refusedNote(count: Int, adb: Boolean): String = when {
+        !adb -> "$REFUSED. Some carriers answer only codes dialed on the phone: with Wireless debugging paired in Tether, " +
+            "Tether dials them after $REFUSALS refusals"
+        count >= REFUSALS -> "$REFUSED. Send it again: from now on Tether dials codes on this SIM as the phone's own dialer " +
+            "does and reads the answer from its screen"
+        else -> "$REFUSED. If it refuses once more, Tether dials codes on this SIM as the phone's own dialer does"
     }
 }
 
