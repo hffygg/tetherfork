@@ -92,10 +92,11 @@ class PhoneCallScreenTest {
             call(BOB, Call.STATE_ACTIVE, out = true, since = System.currentTimeMillis())
             val a = open()
             assertTrue(texts(a).toString(), has(a, s(R.string.speaker)) && has(a, s(R.string.take_here)) && has(a, s(R.string.end_call)))
-            // Taking the call here leaves no client owning its audio.
+            for (t in listOf(R.string.call_mute, R.string.call_keypad, R.string.call_hold)) assertFalse(s(t), has(a, s(t)))
+            // Taking the call here leaves no client owning its audio (the screen then gets its full controls back,
+            // redrawn in the background, so they are checked before this tap, not after it).
             tap(a, s(R.string.take_here))
             assertTrue(PhoneFixture.app.hub.audio.owner == null)
-            for (t in listOf(R.string.call_mute, R.string.call_keypad, R.string.call_hold)) assertFalse(s(t), has(a, s(t)))
         } finally { PhoneFixture.bridged(false) }
     }
 
