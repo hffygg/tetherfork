@@ -689,10 +689,11 @@ class MainActivity : Activity() {
         })
         val sections = ContactsLayout.indexPositions(items)
         if (sections.size < 2) {
-            list?.setPaddingRelative(0, 0, 0, 0)
+            list?.apply { setPaddingRelative(0, 0, 0, 0); isVerticalScrollBarEnabled = true }
             return
         }
-        list?.apply { clipToPadding = false; setPaddingRelative(0, 0, dp(28), 0) }
+        // The rail replaces the list's own scroll bar, which would otherwise be drawn over the cards' edge.
+        list?.apply { clipToPadding = false; setPaddingRelative(0, 0, dp(28), 0); isVerticalScrollBarEnabled = false }
         val textSizeSp = if (sections.size > 24) 9.5f else 11f
         val rail = LinearLayout(this).apply {
             tag = INDEX_TAG; orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL

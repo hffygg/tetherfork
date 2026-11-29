@@ -54,6 +54,13 @@ class ContactsLayoutTest {
         assertEquals("A", ContactsLayout.sectionAt(items, aHeaderPos + 1))
     }
 
+    @Test fun eachLetterHasOneCardEvenForLettersWithoutAccentsToStrip() {
+        val names = listOf("Oliver", "Øyvind", "Oscar", "Lena", "Łukasz", "Ada", "Æsa", "Axel", "Sam", "ßeta", "Sue")
+        val sorted = ContactOrder.sorted(names.mapIndexed { i, n -> c(i + 1L, n) })
+        val headers = ContactsLayout.build(sorted, "Favourites", showFavourites = false).filterIsInstance<Item.Header>()
+        assertEquals(listOf("A" to 3, "L" to 2, "O" to 3, "S" to 3), headers.map { it.key to it.count })
+    }
+
     @Test fun hidesFavouritesWhenSearching() {
         val sorted = ContactOrder.sorted(listOf(c(1, "Ada", starred = true), c(2, "Bob")))
         val items = ContactsLayout.build(sorted, "Favourites", showFavourites = false)

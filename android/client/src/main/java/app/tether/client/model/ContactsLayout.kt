@@ -9,8 +9,8 @@ import java.util.Locale
  * its alphabet heading (A–Z, then Persian letters in Persian alphabet order, then # for digits/symbols/nameless), each
  * section inside one rounded card like Recents and Samsung Contacts. Pure (no Android calls), so it is unit tested.
  *
- * Does not re-sort [contacts]: it assumes the list is already in [ContactOrder] and groups consecutive contacts that
- * share the same [sectionOf] heading.
+ * Does not re-sort [contacts]: it assumes the list is already in [ContactOrder] and groups the contacts that share
+ * the same [sectionOf] heading, each letter once, keeping their order within it.
  */
 object ContactsLayout {
     /** Where a contact sits in its section's card (for its rounded corners and divider). */
@@ -36,6 +36,12 @@ object ContactsLayout {
         ).forEach { (k, v) -> put(k, v) }
     }
 
+    /** Latin letters that accents can't be stripped from (Æsa under A, Øyvind under O, ßeta under S, not their own section). */
+    private val latinBase: Map<Char, Char> = mapOf(
+        'Æ' to 'A', 'æ' to 'A', 'Ø' to 'O', 'ø' to 'O', 'Œ' to 'O', 'œ' to 'O', 'Ł' to 'L', 'ł' to 'L',
+        'Đ' to 'D', 'đ' to 'D', 'Ð' to 'D', 'ð' to 'D', 'Þ' to 'T', 'þ' to 'T', 'ß' to 'S', 'ı' to 'I',
+    )
+
     /**
      * The alphabet section key for [name], matching [ContactOrder]'s grouping:
      * - Persian letters (and Arabic-keyboard equivalents) map to their canonical Persian letter.
@@ -46,6 +52,7 @@ object ContactsLayout {
         val first = name.trimStart().firstOrNull() ?: return OTHER_KEY
         persianCanonical[first]?.let { return it.toString() }
         if (!first.isLetter()) return OTHER_KEY
+        latinBase[first]?.let { return it.toString() }
         val base = Normalizer.normalize(first.toString(), Normalizer.Form.NFD).firstOrNull { it.isLetter() } ?: first
         return base.toString().uppercase(Locale.ROOT)
     }
@@ -73,18 +80,11 @@ object ContactsLayout {
             val favs = contacts.filter { it.starred }
             appendSection(FAVOURITES_KEY, favouritesLabel, favs, isFavourites = true)
         }
-        var currentKey: String? = null
-        val current = ArrayList<Contact>()
-        for (c in contacts) {
-            val key = sectionOf(c.name)
-            if (key != currentKey) {
-                if (currentKey != null) appendSection(currentKey, currentKey, current, isFavourites = false)
-                currentKey = key
-                current.clear()
-            }
-            current += c
-        }
-        if (currentKey != null) appendSection(currentKey, currentKey, current, isFavourites = false)
+        // One section per letter, in the order the letters first appear: a name the collator places apart from its
+        // letter (Øyvind after Z) still joins that letter's card instead of opening a second one.
+        val sections = LinkedHashMap<String, MutableList<Contact>>()
+        for (c in contacts) sections.getOrPut(sectionOf(c.name)) { ArrayList() } += c
+        sections.forEach { (key, group) -> appendSection(key, key, group, isFavourites = false) }
         return out
     }
 
