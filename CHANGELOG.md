@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Merged the original project's 1.3.2 release. Its last changes are to the iPhone app's tests and CI only, so
+  nothing changes in the Android apps (this fork stays 1.4.0).
 - Merged the original project's 1.3.1 and later (46 commits): their takes on this fork's work (USSD through the
   dialer only after a carrier refuses the background API twice in a row; scheduled texts more than an hour late marked
   "missed" instead of sent late), their own call screen on the Android phone (mute, keypad, hold / swap, audio route,
@@ -230,14 +232,14 @@ in the original project's 1.2.5, below, plus these changes:
     The call banner and the error banner show a ripple when tapped.
   - Link: the data SIM is a row of choices with the chosen one filled; the quieter actions use quieter styles.
 
-## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.1 and later)
+## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.2)
 
 The sections below are the original project's releases since 1.2.5, merged into this fork (its iPhone parts do not
 apply here). Where both changed the same thing, this fork keeps its own version: one silent call does not stop call
 audio for good (two in a row do), and the four client fixes listed above (call sounds while dialing, smoother gaps,
 Sent / Delivered, the full-screen notification warning) sit on top of the original project's client.
 
-## Original project, after 1.3.1 (not released yet)
+## Original project 1.3.2 — 2026-11-29
 
 ### Android phone: a clearer main screen
 
