@@ -101,6 +101,9 @@ class Hub(private val app: TetherApp) : ConnectionListener {
     fun showsCallScreen(): Boolean =
         AudioOwner.showsPhoneScreen(app.prefs.getBoolean(PREF_CALL_SCREEN, true), audio.owner, helper.audioBlocked() || audio.givenBack)
     /** Whether the calls' audio is on the phone itself (AudioOwner.onPhone): its call screen then has every control. */
+    /** "Take the call here" on the phone's call screen: the call's audio leaves the client for this phone. */
+    fun takeCallHere() = audio.takeHere()
+
     fun callOnPhone(): Boolean = AudioOwner.onPhone(audio.owner, audio.running, helper.audioBlocked() || audio.givenBack)
     /** The client that has (or is to have) the calls' audio, for the phone's call screen ("on iPhone"). */
     fun callClientName(): String? = audio.announcedOwner()?.name
@@ -1357,6 +1360,17 @@ class Hub(private val app: TetherApp) : ConnectionListener {
                 owner = AudioOwner.pick(live, ::keyOf, claimedKey)
             }
             return owner !== before
+        }
+
+        /**
+         * The Android phone takes the call itself ("Take the call here" on its call screen): no client owns the audio,
+         * so it stays on this phone's earpiece and microphone, as for a call answered here. The clients are told at once
+         * (`elsewhere`) and can move it back with `call.take`.
+         */
+        fun takeHere() {
+            lock.lock(); try { owner = null; claimedKey = null; claimedAt = 0 } finally { lock.unlock() }
+            LinkLog.add("call taken on the Android phone itself")
+            audioCtl.execute { reconcile(); broadcastCalls() }
         }
 
         /** The client that answered, dialed or took a call during the current calls (its key), and when. */

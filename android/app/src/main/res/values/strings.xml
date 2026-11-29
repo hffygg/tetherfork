@@ -321,4 +321,6 @@
     <string name="ui_same_as_phone">Same as the phone</string>
     <string name="ui_language">Language</string>
     <string name="ui_main_phone_sub">Call from this phone when no client is near</string>
+    <string name="take_here">Take the call here</string>
+    <string name="channel_calls_quiet">Call in progress (quiet)</string>
 </resources>

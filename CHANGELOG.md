@@ -7,7 +7,11 @@
   "missed" instead of sent late), their own call screen on the Android phone (mute, keypad, hold / swap, audio route,
   call waiting, SIM choice, proximity), a clearer main screen (setup steps, Home, Pairing, Settings, Help), the call
   volume kept across restarts, Turkish, the client's microphone wait (#54) and many tests. The iPhone parts are left
-  out. On top of their call screen: "Take the call here", and the silent / quiet call notification (below).
+  out.
+- Android phone, on top of the original project's call screen: **Take the call here** for a call bridged to a
+  client (its audio comes back to the phone; the client can move it back), a **silent incoming pop-up** (Telecom
+  already plays the ringtone; the channel's own sound played just before it), and once the call screen has been shown
+  the call notification stays in the bar without popping up over the screen again.
 
 ## 1.4.0 — 2026-11-28
 

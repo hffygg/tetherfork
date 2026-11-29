@@ -39,7 +39,16 @@ class TetherApp : Application() {
         runCatching { scheduled.arm() }
         val nm =getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_LINK, getString(R.string.channel_link), NotificationManager.IMPORTANCE_LOW))
-        nm.createNotificationChannel(NotificationChannel(CH_CALLS, getString(R.string.channel_calls), NotificationManager.IMPORTANCE_HIGH))
+        // The incoming call's pop-up, silent: Telecom plays the ringtone itself, and the channel's default notification
+        // sound played just before it. A channel's sound cannot change once it exists, so this is a new channel and the
+        // old one ("calls") goes.
+        nm.deleteNotificationChannel("calls")
+        nm.createNotificationChannel(NotificationChannel(CH_CALLS, getString(R.string.channel_calls), NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null); enableVibration(false)
+        })
+        // The same call notification once the call screen has been shown: in the notification bar only, no pop-up over
+        // the call screen (which kept the screen awake).
+        nm.createNotificationChannel(NotificationChannel(CH_CALLS_QUIET, getString(R.string.channel_calls_quiet), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_SETUP, getString(R.string.channel_setup), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_FIND, getString(R.string.channel_find), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_MISSED, getString(R.string.channel_missed), NotificationManager.IMPORTANCE_DEFAULT))
@@ -74,7 +83,8 @@ class TetherApp : Application() {
 
     companion object {
         const val CH_LINK = "link"
-        const val CH_CALLS = "calls"
+        const val CH_CALLS = "calls_silent"
+        const val CH_CALLS_QUIET = "calls_quiet"
         const val CH_SETUP = "setup"
         const val CH_FIND = "find"
         /** Missed calls on the phone itself (Telecom leaves them to the default phone app: MissedCalls). */

@@ -66,6 +66,8 @@ object CallRegistry {
     private val goneIds = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Call, String>())
     private val listeners = CopyOnWriteArrayList<(CallInfo) -> Unit>()
     @Volatile var service: TetherInCallService? = null
+    /** The phone's call screen was shown during the current calls: the call notification stops popping up over it. */
+    @Volatile var callScreenSeen = false
     private val main = Handler(Looper.getMainLooper())
     lateinit var app: TetherApp
 
@@ -317,6 +319,7 @@ class TetherInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         call.unregisterCallback(uiCallback)
         CallRegistry.removed(call)
+        if (CallRegistry.list().isEmpty()) CallRegistry.callScreenSeen = false
         // The notification follows the call that is left: a declined waiting call left its Answer / Decline behind.
         showCallUi()
     }
@@ -334,6 +337,18 @@ class TetherInCallService : InCallService() {
      * The call notification, for the call the screen shows ([CallScreen.main]: the ringing one, else the active one);
      * none once no call is left. An MMI code's short call gets none (telephony shows the code's answer).
      */
+    /**
+     * The call screen came up: the call notification moves to the quiet channel (the notification bar only), so it no
+     * longer pops up over the screen and keeps it awake. The pop-up goes first (a notification changing channel can
+     * keep its heads-up), then the quiet one is posted.
+     */
+    fun callScreenShown() {
+        if (CallRegistry.callScreenSeen) return
+        CallRegistry.callScreenSeen = true
+        getSystemService(NotificationManager::class.java).cancel(NOTIF_CALL)
+        showCallUi()
+    }
+
     private fun showCallUi() {
         val nm = getSystemService(NotificationManager::class.java)
         val info = CallScreen.main(CallRegistry.list()) ?: run { nm.cancel(NOTIF_CALL); return }
@@ -356,7 +371,8 @@ class TetherInCallService : InCallService() {
 
     private fun callNotification(info: CallInfo, open: PendingIntent, popup: PendingIntent?, callStyle: Boolean): Notification {
         val who = info.name ?: info.num.ifEmpty { getString(R.string.unknown_caller) }
-        val b = Notification.Builder(this, TetherApp.CH_CALLS)
+        // A pop-up (and the full-screen screen when locked) until the call screen has been shown; then quiet.
+        val b = Notification.Builder(this, if (CallRegistry.callScreenSeen) TetherApp.CH_CALLS_QUIET else TetherApp.CH_CALLS)
             .setSmallIcon(R.drawable.ic_tether)
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_CALL)

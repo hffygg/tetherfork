@@ -86,12 +86,15 @@ class PhoneCallScreenTest {
         assertTrue(texts(a).toString(), has(a, s(R.string.call_mute)))
     }
 
-    @Test fun aBridgedCallKeepsOnlySpeakerAndEnd() {
+    @Test fun aBridgedCallKeepsOnlySpeakerTakeHereAndEnd() {
         PhoneFixture.bridged(true)
         try {
             call(BOB, Call.STATE_ACTIVE, out = true, since = System.currentTimeMillis())
             val a = open()
-            assertTrue(texts(a).toString(), has(a, s(R.string.speaker)) && has(a, s(R.string.end_call)))
+            assertTrue(texts(a).toString(), has(a, s(R.string.speaker)) && has(a, s(R.string.take_here)) && has(a, s(R.string.end_call)))
+            // Taking the call here leaves no client owning its audio.
+            tap(a, s(R.string.take_here))
+            assertTrue(PhoneFixture.app.hub.audio.owner == null)
             for (t in listOf(R.string.call_mute, R.string.call_keypad, R.string.call_hold)) assertFalse(s(t), has(a, s(t)))
         } finally { PhoneFixture.bridged(false) }
     }

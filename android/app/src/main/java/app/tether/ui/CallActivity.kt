@@ -82,7 +82,7 @@ class CallActivity : Activity() {
 
     // The screen keeps itself current from start to stop, not resume to pause: the proximity sensor's dark screen must
     // not end what turns it dark (Android's own in-call screen releases it in onStop too).
-    override fun onStart() { super.onStart(); started = true; refresh() }
+    override fun onStart() { super.onStart(); started = true; CallRegistry.service?.callScreenShown(); refresh() }
     override fun onStop() {
         started = false
         main.removeCallbacks(tick)
@@ -170,6 +170,8 @@ class CallActivity : Activity() {
                 val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER
                 buttons.addView(row(listOf(
                     round(getString(R.string.speaker), if (speaker) R.color.accent else R.color.muted) { CallRegistry.speaker(!speaker) },
+                    // The call's audio comes back to this phone (its earpiece and microphone); the client can move it back.
+                    round(getString(R.string.take_here), R.color.ok) { hub()?.takeCallHere() },
                     round(getString(R.string.end_call), R.color.bad) { CallRegistry.end(cid) })))
             }
             keypad -> {
