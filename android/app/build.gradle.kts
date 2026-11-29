@@ -65,7 +65,10 @@ android {
     packaging {
         resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES")
     }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true   // the screen tests (Robolectric) read the app's resources
+    }
     lint {
         abortOnError = false
         error += "NewApi"
@@ -74,6 +77,8 @@ android {
 }
 
 kotlin { jvmToolchain(17) }
+
+apply(from = rootProject.file("gradle/robolectric.gradle.kts"))   // screen tests on the JVM
 
 dependencies {
     implementation(project(":helper"))

@@ -24,6 +24,9 @@ data class Scheduled(val id: String, val to: String, val body: String, val at: L
         /** The longest text, and the furthest time, a client may schedule (refused beyond them). */
         const val MAX_BODY = 5000
         const val MAX_AHEAD_MS = 400L * 24 * 3600 * 1000
+        /** A text not sent within this long after its time (the phone was off) is not sent late: it fails with [MISSED]. */
+        const val LATE_MS = 60 * 60_000L
+        const val MISSED = "missed: the Android phone was off or asleep at its time"
 
         fun of(o: JSONObject) = Scheduled(o.optString("id"), o.optString("to"), o.optString("body"), o.optLong("at"),
             if (o.has("sub")) o.getInt("sub") else null, o.optString("err").takeIf { it.isNotEmpty() })
@@ -42,8 +45,12 @@ data class Scheduled(val id: String, val to: String, val body: String, val at: L
 
 /** The pure part: which texts are due, and when the next one is (tested). */
 object ScheduleRules {
-    /** Due now: not failed, time reached (a time already past when it was set is due at once). */
-    fun due(items: List<Scheduled>, now: Long): List<Scheduled> = items.filter { it.err == null && it.at <= now }.sortedBy { it.at }
+    /** Due now: not failed, time reached, not missed (a time already past when it was set is kept as "now"). */
+    fun due(items: List<Scheduled>, now: Long): List<Scheduled> =
+        items.filter { it.err == null && it.at <= now && now - it.at <= Scheduled.LATE_MS }.sortedBy { it.at }
+
+    /** Not sent within [Scheduled.LATE_MS] of its time (the phone was off): these are not sent late. */
+    fun missed(items: List<Scheduled>, now: Long): List<Scheduled> = items.filter { it.err == null && now - it.at > Scheduled.LATE_MS }
 
     /** The earliest time still to come among texts not failed, or null. */
     fun next(items: List<Scheduled>): Long? = items.filter { it.err == null }.minOfOrNull { it.at }

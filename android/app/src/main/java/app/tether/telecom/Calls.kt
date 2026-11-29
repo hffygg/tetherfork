@@ -34,37 +34,66 @@ import java.util.concurrent.CopyOnWriteArrayList
 fun <C> chooseCall(cid: String, calls: Map<String, C>, ended: Set<String>): C? =
     calls[cid] ?: if (cid in ended) null else calls.values.singleOrNull()
 
+/**
+ * Calls and their ids. Only [register] adds a call; looking an id up never does. Until 1.3.0 the lookup added any call
+ * it did not know: Android delivers a call's state and details callbacks through posted messages, and one that came
+ * after onCallRemoved put the ended call back under a new id, where nothing ever removed it (Galaxy A54, 2026-11-29: a
+ * call "still going" hours later, the phone's no-call-audio notice and its helper restarts with it).
+ */
+class CallTable<C : Any>(private val newId: () -> String) {
+    private val byId = ConcurrentHashMap<String, C>()
+    private val ids = ConcurrentHashMap<C, String>()
+
+    @Synchronized fun register(c: C): String = ids[c] ?: newId().also { ids[c] = it; byId[it] = c }
+    fun idOf(c: C): String? = ids[c]
+    operator fun get(id: String): C? = byId[id]
+    val byIds: Map<String, C> get() = byId
+    fun values(): List<C> = byId.values.toList()
+    @Synchronized fun remove(c: C): String? = ids.remove(c)?.also { byId.remove(it) }
+
+    /** Removes every call Android no longer has ([live]): returns them with their ids. */
+    @Synchronized fun pruneTo(live: Collection<C>): List<Pair<C, String>> {
+        val keep = live.toSet()
+        return ids.entries.filter { it.key !in keep }.map { it.key to it.value }.onEach { remove(it.first) }
+    }
+}
+
 /** Tracks live calls (from our InCallService) and executes call actions coming from the iPhone. */
 object CallRegistry {
     const val TAG = "Tether"
-    private val calls = ConcurrentHashMap<String, Call>()
-    private val ids = ConcurrentHashMap<Call, String>()
+    private val table = CallTable<Call> { UUID.randomUUID().toString().substring(0, 8) }
+    /** Ids of calls already removed, for a late callback's or a screen's last look (never re-added). */
+    private val goneIds = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Call, String>())
     private val listeners = CopyOnWriteArrayList<(CallInfo) -> Unit>()
     @Volatile var service: TetherInCallService? = null
-    /** Tether's call screen was shown during the current calls: the call notification stops popping up over it. */
+    /** The phone's call screen was shown during the current calls: the call notification stops popping up over it. */
     @Volatile var callScreenSeen = false
     private val main = Handler(Looper.getMainLooper())
     lateinit var app: TetherApp
 
     fun addListener(l: (CallInfo) -> Unit) { listeners.add(l) }
 
-    fun cidOf(c: Call): String = ids.getOrPut(c) { UUID.randomUUID().toString().substring(0, 8).also { calls[it] = c } }
+    /** The id of a call this registry knows (or knew); never adds the call. */
+    fun cidOf(c: Call): String = table.idOf(c) ?: goneIds[c] ?: "gone"
 
-    fun list(): List<CallInfo> = calls.values.map(::info)
+    /** Whether [c] is a call this registry tracks now (a late callback for a removed call is not). */
+    fun isTracked(c: Call): Boolean = table.idOf(c) != null
+
+    fun list(): List<CallInfo> { prune(); return table.values().map(::info) }
 
     /** Exactly this call (no "the only call" fallback), and only on Tether's own test line: what a test client may touch. */
     fun isTestCall(ctx: android.content.Context, cid: String): Boolean =
-        calls[cid]?.details?.accountHandle == TestConnectionService.handle(ctx)
+        table[cid]?.details?.accountHandle == TestConnectionService.handle(ctx)
 
-    fun active(): List<Call> = calls.values.toList()
+    fun active(): List<Call> { prune(); return table.values() }
 
-    fun hasActiveCall() = calls.values.any { it.stateCompat() == Call.STATE_ACTIVE }
+    fun hasActiveCall() = active().any { it.stateCompat() == Call.STATE_ACTIVE }
 
     /**
      * Audio is bridged while a call is active or on hold, and also while an outgoing call is dialing,
      * so the iPhone hears the network's ringback.
      */
-    fun wantsAudio() = calls.values.any {
+    fun wantsAudio() = active().any {
         when (it.stateCompat()) {
             Call.STATE_ACTIVE, Call.STATE_HOLDING -> true
             Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_PULLING_CALL -> it.isOutgoing()
@@ -73,7 +102,7 @@ object CallRegistry {
     }
 
     internal fun added(c: Call) {
-        cidOf(c)
+        table.register(c)
         c.registerCallback(callback)
         publish(c)
     }
@@ -81,11 +110,29 @@ object CallRegistry {
     internal fun removed(c: Call) {
         c.unregisterCallback(callback)
         // Calls never registered (blocked callers, other apps' VoIP calls) end without telling anyone.
-        val cid = ids.remove(c) ?: run { firstOutgoing.remove(c); return }
-        calls.remove(cid)
+        val cid = table.remove(c) ?: run { firstOutgoing.remove(c); return }
+        ended(c, cid)
+    }
+
+    private fun ended(c: Call, cid: String) {
+        goneIds[c] = cid
         endedIds.add(cid)
         listeners.forEach { it(info(c, cid).copy(state = "ended")) }
         firstOutgoing.remove(c)
+    }
+
+    /**
+     * Drops calls Android no longer has: the in-call service's own list is the truth (no service bound: Telecom has no
+     * calls). A safety net behind [removed], so a missed removal can never leave a call "going" for hours.
+     */
+    private fun prune() {
+        // Read off the main thread too (audio control): a list Telecom changes meanwhile is skipped, not trusted.
+        val live = runCatching { service?.calls?.toList() ?: emptyList() }.getOrNull() ?: return
+        for ((c, cid) in table.pruneTo(live)) {
+            Log.w(TAG, "call $cid is gone from Android without a removal: ended")
+            runCatching { c.unregisterCallback(callback) }
+            ended(c, cid)
+        }
     }
 
     /** Before Android 10: whether each call is outgoing, fixed by the state it was first seen in (see [isOutgoing]). */
@@ -101,6 +148,7 @@ object CallRegistry {
     }
 
     private fun publish(c: Call) {
+        if (!isTracked(c)) return   // a callback posted before the call was removed (see CallTable)
         val i = info(c)
         listeners.forEach { it(i) }
     }
@@ -125,9 +173,9 @@ object CallRegistry {
             d.can(Call.Details.CAPABILITY_HOLD), d.disconnectCause?.let { CallTone.of(it.tone) })
     }
 
-    fun answer(cid: String) = calls[cid]?.answer(VideoProfile.STATE_AUDIO_ONLY) != null
+    fun answer(cid: String) = table[cid]?.answer(VideoProfile.STATE_AUDIO_ONLY) != null
     /** The call for an id from a client; if the id is unknown (e.g. the Android phone app restarted) but only one call exists, that one. */
-    private fun callFor(cid: String): Call? = chooseCall(cid, calls, endedIds)?.also { if (calls[cid] == null) Log.w(TAG, "call $cid unknown, using the only call") }
+    private fun callFor(cid: String): Call? = chooseCall(cid, table.byIds, endedIds)?.also { if (table[cid] == null) Log.w(TAG, "call $cid unknown, using the only call") }
 
     /** Reject a ringing call; a call that is no longer ringing is ended instead (the client's view was late). */
     fun reject(cid: String): Boolean {
@@ -143,10 +191,10 @@ object CallRegistry {
         Log.i(TAG, "end requested for $cid (${stateName(c.stateCompat())})")
         return true
     }
-    fun hold(cid: String, on: Boolean) = calls[cid]?.let { if (on) it.hold() else it.unhold() } != null
+    fun hold(cid: String, on: Boolean) = table[cid]?.let { if (on) it.hold() else it.unhold() } != null
 
     fun dtmf(cid: String, digit: Char): Boolean {
-        val c = calls[cid] ?: calls.values.firstOrNull { it.stateCompat() == Call.STATE_ACTIVE } ?: return false
+        val c = table[cid] ?: table.values().firstOrNull { it.stateCompat() == Call.STATE_ACTIVE } ?: return false
         if (digit !in "0123456789*#") return false
         c.playDtmfTone(digit)
         main.postDelayed({ c.stopDtmfTone() }, 180)
@@ -156,12 +204,56 @@ object CallRegistry {
     fun mute(on: Boolean) = service?.setMuted(on) != null
     fun isMuted(): Boolean = service?.callAudioState?.isMuted == true
 
-    /** The call's audio route and the routes there are (earpiece, speaker, Bluetooth, wired headset). */
-    fun audioState(): CallAudioState? = service?.callAudioState
-    fun setRoute(route: Int) = service?.setAudioRoute(route) != null
-
     fun speaker(on: Boolean) =
         service?.setAudioRoute(if (on) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_WIRED_OR_EARPIECE) != null
+
+    /** The calls' audio now: its route, the routes Telecom offers and the microphone mute; null without a bound service. */
+    class AudioNow(val route: Int, val mask: Int, val muted: Boolean)
+    fun audioNow(): AudioNow? = service?.callAudioState?.let { AudioNow(it.route, it.supportedRouteMask, it.isMuted) }
+
+    /** Earpiece / wired headset, speaker or Bluetooth ([CallScreen.routes]). */
+    fun route(r: Int) = service?.setAudioRoute(r) != null
+
+    /** Telecom waits for the phone app to pick the SIM for this outgoing call (dual SIM set to "ask every time"). */
+    fun needsAccount(cid: String): Boolean = table[cid]?.stateCompat() == Call.STATE_SELECT_PHONE_ACCOUNT
+
+    /** The SIM ([sub]) for a call waiting for one ([needsAccount]). */
+    fun selectAccount(cid: String, sub: Int): Boolean {
+        val c = table[cid] ?: return false
+        val h = app.sims.accountFor(sub) ?: return false
+        c.phoneAccountSelected(h, false)
+        return true
+    }
+
+    /**
+     * Call waiting, "end and answer": ends the active call(s), then answers [cid] once they are gone (answering at once
+     * would put the active call on hold instead), or after 2 s at the latest. Runs on the main thread.
+     */
+    fun endActiveAndAnswer(cid: String): Boolean {
+        val ringing = table[cid] ?: return false
+        val others = table.values().filter { it !== ringing && it.stateCompat() in setOf(Call.STATE_ACTIVE, Call.STATE_DIALING, Call.STATE_CONNECTING) }
+        if (others.isEmpty()) return answer(cid)
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchers = ArrayList<Pair<Call, Call.Callback>>()
+        val go = Runnable {
+            if (!done.compareAndSet(false, true)) return@Runnable
+            watchers.forEach { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
+            if (isTracked(ringing) && ringing.stateCompat() == Call.STATE_RINGING) ringing.answer(VideoProfile.STATE_AUDIO_ONLY)
+        }
+        for (o in others) {
+            val cb = object : Call.Callback() {
+                override fun onStateChanged(call: Call, state: Int) {
+                    if (others.all { it.stateCompat() == Call.STATE_DISCONNECTED || !isTracked(it) }) main.post(go)
+                }
+            }
+            o.registerCallback(cb, main)
+            watchers.add(o to cb)
+        }
+        others.forEach { it.disconnect() }
+        main.postDelayed(go, 2000)
+        Log.i(TAG, "end and answer: ${others.size} call(s) ended for $cid")
+        return true
+    }
 
     /** Places a real cellular call. [dryRun] validates without dialing. */
     @SuppressLint("MissingPermission")
@@ -180,7 +272,7 @@ object CallRegistry {
     }
 }
 
-/** Default-dialer in-call service: owns call control and the (minimal) on-device call screen. */
+/** Default-dialer in-call service: owns call control, the on-device call screen and the call notification. */
 class TetherInCallService : InCallService() {
     override fun onCreate() {
         super.onCreate()
@@ -207,40 +299,59 @@ class TetherInCallService : InCallService() {
         Log.i(CallRegistry.TAG, "call added state=${CallRegistry.stateName(call.stateCompat())} (${call.stateCompat()}) out=${call.isOutgoing()} handle=${d.handle != null}")
         CallRegistry.added(call)
         call.registerCallback(uiCallback)
-        showCallUi(call)
+        showCallUi()
+        // A call dialed on this phone itself (Tether's dial pad, Samsung's, a tel: link) opens the call screen at once,
+        // as any phone app does: the notification's full-screen intent does that only while the phone is locked. Not
+        // for a client's dial (the client has the call), an MMI code (telephony shows its answer) or the test line.
+        val info = CallRegistry.info(call)
+        if (call.isOutgoing() && !CallScreen.isMmi(info.num) && !CallRegistry.isTestCall(this, info.cid) &&
+            runCatching { (application as TetherApp).hub.callOnPhone() }.getOrDefault(true)) openCallScreen(false)
     }
 
     private val uiCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
-            if (state == Call.STATE_DISCONNECTED) return
-            showCallUi(call)
+            // Not for a call already removed: a late callback re-posted its ongoing-call notification (see CallTable).
+            if (state == Call.STATE_DISCONNECTED || !CallRegistry.isTracked(call)) return
+            showCallUi()
         }
     }
 
     override fun onCallRemoved(call: Call) {
         call.unregisterCallback(uiCallback)
         CallRegistry.removed(call)
-        if (CallRegistry.active().isEmpty()) {
-            getSystemService(NotificationManager::class.java).cancel(NOTIF_CALL)
-            CallRegistry.callScreenSeen = false
-        }
+        if (CallRegistry.list().isEmpty()) CallRegistry.callScreenSeen = false
+        // The notification follows the call that is left: a declined waiting call left its Answer / Decline behind.
+        showCallUi()
+    }
+
+    /** Telecom's "show the call screen" (another app's in-call button, TelecomManager.showInCallScreen). */
+    override fun onBringToForeground(showDialpad: Boolean) = openCallScreen(showDialpad)
+
+    private fun openCallScreen(keypad: Boolean) {
+        runCatching {
+            startActivity(Intent(this, CallActivity::class.java).putExtra("keypad", keypad).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { Log.w(CallRegistry.TAG, "call screen not opened: ${it.javaClass.simpleName}") }
     }
 
     /**
-     * Tether's call screen came up: the call notification moves to the quiet channel (the notification bar only),
-     * so it no longer pops up over the call screen and keeps the screen awake. The pop-up goes first (a notification
-     * changing channel can keep its heads-up), then the quiet one is posted.
+     * The call notification, for the call the screen shows ([CallScreen.main]: the ringing one, else the active one);
+     * none once no call is left. An MMI code's short call gets none (telephony shows the code's answer).
+     */
+    /**
+     * The call screen came up: the call notification moves to the quiet channel (the notification bar only), so it no
+     * longer pops up over the screen and keeps it awake. The pop-up goes first (a notification changing channel can
+     * keep its heads-up), then the quiet one is posted.
      */
     fun callScreenShown() {
         if (CallRegistry.callScreenSeen) return
         CallRegistry.callScreenSeen = true
-        val call = CallRegistry.active().firstOrNull() ?: return
         getSystemService(NotificationManager::class.java).cancel(NOTIF_CALL)
-        showCallUi(call)
+        showCallUi()
     }
 
-    private fun showCallUi(call: Call) {
-        val info = CallRegistry.info(call)
+    private fun showCallUi() {
+        val nm = getSystemService(NotificationManager::class.java)
+        val info = CallScreen.main(CallRegistry.list()) ?: run { nm.cancel(NOTIF_CALL); return }
         val open = PendingIntent.getActivity(this, 1, Intent(this, CallActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         // The pop-up: the same screen, marked as opened by itself so it closes again once the call is bridged and the
@@ -248,41 +359,68 @@ class TetherInCallService : InCallService() {
         val popup = PendingIntent.getActivity(this, 5, Intent(this, CallActivity::class.java).putExtra("auto", true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         val showScreen = runCatching { (application as TetherApp).hub.showsCallScreen() }.getOrDefault(true)
+        val callStyle = CallNotice.usesCallStyle(Build.VERSION.SDK_INT, fullScreen = showScreen)
+        try {
+            nm.notify(NOTIF_CALL, callNotification(info, open, popup.takeIf { showScreen }, callStyle))
+        } catch (e: RuntimeException) {
+            // Never let the notification end the app: its Bluetooth link and the call's audio go with it (issue #43).
+            Log.w(CallRegistry.TAG, "call notification refused: ${e.message}")
+            if (callStyle) runCatching { nm.notify(NOTIF_CALL, callNotification(info, open, popup.takeIf { showScreen }, false)) }
+        }
+    }
+
+    private fun callNotification(info: CallInfo, open: PendingIntent, popup: PendingIntent?, callStyle: Boolean): Notification {
         val who = info.name ?: info.num.ifEmpty { getString(R.string.unknown_caller) }
-        // A pop-up (and the full-screen call screen when locked) until Tether's call screen has been shown; then quiet.
-        // The full-screen intent stays on the quiet one: a CallStyle needs it, and a low-importance channel never
-        // launches it.
+        // A pop-up (and the full-screen screen when locked) until the call screen has been shown; then quiet.
         val b = Notification.Builder(this, if (CallRegistry.callScreenSeen) TetherApp.CH_CALLS_QUIET else TetherApp.CH_CALLS)
             .setSmallIcon(R.drawable.ic_tether)
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
-        if (showScreen) b.setFullScreenIntent(popup, true)
-        if (Build.VERSION.SDK_INT >= 31) {
+        if (popup != null) b.setFullScreenIntent(popup, true)
+        if (callStyle && Build.VERSION.SDK_INT >= 31) {
             val person = Person.Builder().setName(who).setImportant(true).build()
             b.setStyle(if (info.state == "ringing") {
-                Notification.CallStyle.forIncomingCall(person, action("decline", info.cid, 2), action("answer", info.cid, 3))
+                Notification.CallStyle.forIncomingCall(person, action("decline", info.cid, 2), answerAction(info.cid))
             } else {
                 Notification.CallStyle.forOngoingCall(person, action("end", info.cid, 4))
             })
         } else {
-            // Android 8-11 have no CallStyle: a plain call notification with the same buttons.
+            // Android 8-11 have no CallStyle, and Android 12+ allows it only with the full-screen intent (CallNotice):
+            // a plain call notification with the same buttons.
             b.setContentTitle(who).setContentText(getString(if (info.state == "ringing") R.string.call_incoming else R.string.call_ongoing))
-            val acts = if (info.state == "ringing") listOf("decline" to 2, "answer" to 3) else listOf("end" to 4)
-            for ((a, code) in acts) {
+            val acts = if (info.state == "ringing") listOf("decline", "answer") else listOf("end")
+            for (a in acts) {
                 val label = getString(when (a) { "decline" -> R.string.call_decline; "answer" -> R.string.call_answer; else -> R.string.call_end })
-                b.addAction(Notification.Action.Builder(null, label, action(a, info.cid, code)).build())
+                val pi = if (a == "answer") answerAction(info.cid) else action(a, info.cid, if (a == "decline") 2 else 4)
+                b.addAction(Notification.Action.Builder(null, label, pi).build())
             }
         }
-        val n = b.build()
-        getSystemService(NotificationManager::class.java).notify(NOTIF_CALL, n)
+        return b.build()
     }
 
-    private fun action(a: String, cid: String, code: Int) = PendingIntent.getActivity(this, code,
-        Intent(this, CallActivity::class.java).putExtra("action", a).putExtra("cid", cid)
+    /** Answer opens the call screen (over the lock screen too: showWhenLocked), as every phone app does. */
+    private fun answerAction(cid: String) = PendingIntent.getActivity(this, 3,
+        Intent(this, CallActivity::class.java).putExtra("action", "answer").putExtra("cid", cid)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    /** Decline and End act without opening a screen (the phone may be locked, or in a bag). */
+    private fun action(a: String, cid: String, code: Int) = PendingIntent.getBroadcast(this, code,
+        Intent(this, CallActionReceiver::class.java).putExtra("action", a).putExtra("cid", cid),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
     companion object { const val NOTIF_CALL = 20 }
+}
+
+/** The call notification's Decline and End buttons. */
+class CallActionReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val cid = intent.getStringExtra("cid") ?: return
+        when (intent.getStringExtra("action")) {
+            "decline" -> CallRegistry.reject(cid)
+            "end" -> CallRegistry.end(cid)
+        }
+    }
 }
 
 /** Whether the call is outgoing: `Call.Details.getCallDirection` from Android 10; before, the state it was first seen in. */

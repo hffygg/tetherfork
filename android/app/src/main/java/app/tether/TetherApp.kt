@@ -37,20 +37,21 @@ class TetherApp : Application() {
         scheduled = app.tether.data.ScheduledSms(this)
         // A boot, an update or any start: the alarm for the next scheduled text (alarms do not survive a reboot).
         runCatching { scheduled.arm() }
-        val nm = getSystemService(NotificationManager::class.java)
+        val nm =getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_LINK, getString(R.string.channel_link), NotificationManager.IMPORTANCE_LOW))
-        // The incoming call's pop-up, silent: Telecom plays the ringtone (IN_CALL_SERVICE_RINGING false), and the
-        // channel's default notification sound played just before it. A channel's sound cannot change once it exists,
-        // so this is a new channel and the old one ("calls") goes.
+        // The incoming call's pop-up, silent: Telecom plays the ringtone itself, and the channel's default notification
+        // sound played just before it. A channel's sound cannot change once it exists, so this is a new channel and the
+        // old one ("calls") goes.
         nm.deleteNotificationChannel("calls")
         nm.createNotificationChannel(NotificationChannel(CH_CALLS, getString(R.string.channel_calls), NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null); enableVibration(false)
         })
-        // The same call notification once Tether's call screen is up: in the notification bar only, no pop-up over the
-        // call screen (which kept the screen awake). Telecom plays the ringtone itself (IN_CALL_SERVICE_RINGING false).
+        // The same call notification once the call screen has been shown: in the notification bar only, no pop-up over
+        // the call screen (which kept the screen awake).
         nm.createNotificationChannel(NotificationChannel(CH_CALLS_QUIET, getString(R.string.channel_calls_quiet), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_SETUP, getString(R.string.channel_setup), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_FIND, getString(R.string.channel_find), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_MISSED, getString(R.string.channel_missed), NotificationManager.IMPORTANCE_DEFAULT))
         ensureLinkService()
     }
 
@@ -86,5 +87,7 @@ class TetherApp : Application() {
         const val CH_CALLS_QUIET = "calls_quiet"
         const val CH_SETUP = "setup"
         const val CH_FIND = "find"
+        /** Missed calls on the phone itself (Telecom leaves them to the default phone app: MissedCalls). */
+        const val CH_MISSED = "missed"
     }
 }

@@ -15,6 +15,15 @@ class ScheduledSmsTest {
         assertEquals(listOf("b", "d"), ScheduleRules.due(items, now).map { it.id })
     }
 
+    @Test fun aTextLongPastItsTimeIsMissedNotSentLate() {
+        // The phone was off over the text's time: after a reboot it is not sent hours late.
+        val items = listOf(s("late", now - Scheduled.LATE_MS - 1), s("justLate", now - Scheduled.LATE_MS), s("soon", now + 1))
+        assertEquals(listOf("late"), ScheduleRules.missed(items, now).map { it.id })
+        assertEquals(listOf("justLate"), ScheduleRules.due(items, now).map { it.id })
+        assertEquals("a failed one is not missed again", emptyList<String>(),
+            ScheduleRules.missed(listOf(s("x", now - 2 * Scheduled.LATE_MS, err = Scheduled.MISSED)), now).map { it.id })
+    }
+
     @Test fun theAlarmIsForTheEarliestNotFailed() {
         assertEquals(now + 60_000, ScheduleRules.next(listOf(s("a", now + 120_000), s("b", now + 60_000), s("c", now, err = "x"))))
         assertNull(ScheduleRules.next(listOf(s("c", now, err = "x"))))

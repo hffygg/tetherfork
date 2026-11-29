@@ -15,7 +15,8 @@ See [CONTRIBUTING.md › Pull requests: what gets merged](https://github.com/ami
 - [ ] Installed apps keep working: no wire break, pairing and saved data survive the update
 - [ ] No CI or workflow change (or this pull request is only that, with the reason)
 
-- [ ] `tools/test-all.sh` passes (or `--quick` / `--no-ios`, saying which)
+- [ ] `tools/test-all.sh` passes (or `--quick` / `--no-ios` / `--no-ui`, saying which)
+- [ ] A new or changed iPhone screen or flow has a UI test in `ios/TetherUITests` (or no screen changed)
 - [ ] Wire change: `protocol/PROTOCOL.md`, both implementations, `protocol/fixtures/` (and vectors for crypto or framing) updated — or no wire change
 - [ ] User-facing text in English **and** Persian
 - [ ] No personal data: phone numbers, names, device ids, team ids, keys, tokens or logs from real phones (`tools/check-private.sh`)

@@ -97,4 +97,13 @@ class AudioOwnerTest {
         assertFalse("a new Tether version tries again", AudioOwner.blocked("fp|1020299", "fp|1020499"))
         assertTrue(AudioOwner.blocked("fp|1020499", "fp|1020499"))
     }
+
+    /** The phone's own call screen gets every control only for a call on the phone itself (2026-11-29). */
+    @Test fun aCallIsOnThePhoneUnlessAClientHasOrIsToHaveIt() {
+        assertTrue("no client: on the phone", AudioOwner.onPhone(null, running = false, blocked = false))
+        assertFalse("bridged", AudioOwner.onPhone("iPhone", running = true, blocked = false))
+        assertFalse("claimed, audio starting", AudioOwner.onPhone("iPhone", running = false, blocked = false))
+        assertFalse("held for a reconnect (no owner now)", AudioOwner.onPhone(null, running = true, blocked = false))
+        assertTrue("this phone gives no call audio", AudioOwner.onPhone("iPhone", running = false, blocked = true))
+    }
 }
