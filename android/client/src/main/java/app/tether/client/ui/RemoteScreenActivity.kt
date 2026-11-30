@@ -264,14 +264,35 @@ class RemoteScreenActivity : Activity() {
 
     private fun send(u: Up) = connection?.send(u)
 
+    /** A gesture that began on the picture is on (its moves and its end are sent even beyond the picture's edge). */
+    private var touching = false
+
+    /**
+     * One finger, every sample the screen gave (also the ones batched between frames) with its time since the down,
+     * so the phone sees the gesture's real path and speed: a swipe or fling lands as it was made.
+     */
     private fun touch(v: View, e: MotionEvent) {
         if (realW == 0) return
-        val p = ScreenGeometry.toPhone(e.x, e.y, v.width, v.height, realW, realH) ?: return
-        val action = when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> 'd'; MotionEvent.ACTION_MOVE -> 'm'
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 'u'; else -> return
+        fun at(x: Float, y: Float) = ScreenGeometry.toPhone(x, y, v.width, v.height, realW, realH, clamp = touching)
+        val t = e.eventTime - e.downTime
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val p = ScreenGeometry.toPhone(e.x, e.y, v.width, v.height, realW, realH) ?: return
+                touching = true
+                send(Up.Touch('d', p.first, p.second, 0))
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!touching) return
+                for (h in 0 until e.historySize)
+                    at(e.getHistoricalX(h), e.getHistoricalY(h))?.let { send(Up.Touch('m', it.first, it.second, e.getHistoricalEventTime(h) - e.downTime)) }
+                at(e.x, e.y)?.let { send(Up.Touch('m', it.first, it.second, t)) }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!touching) return
+                at(e.x, e.y)?.let { send(Up.Touch('u', it.first, it.second, t)) }
+                touching = false
+            }
         }
-        send(Up.Touch(action, p.first, p.second))
     }
 
     // ------------------------------------------------------------------ layout: C (bars) and D (full screen)

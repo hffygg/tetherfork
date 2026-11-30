@@ -62,7 +62,7 @@ object ScreenServer {
         restored = true
         runCatching { record?.destroy() }
         // The display lit again whatever happened (a dark phone nobody controls would look dead).
-        if (dark) runCatching { displayPower(true) }
+        if (dark || darkBy != null) runCatching { displayPower(true) }
         // The keyboard used before the session, back (Tether's is only for the session).
         val ours = args.getOrNull(8).orEmpty(); val before = args.getOrNull(9).orEmpty()
         if (ours.isNotEmpty()) {
@@ -136,26 +136,43 @@ object ScreenServer {
     private fun note(json: String) { runCatching { send(byteArrayOf(Down.NOTE) + json.toByteArray()) } }
 
     /**
-     * The phone's display panel off or on, the system still running (so the picture goes on), as scrcpy does: Android
-     * 15+ asks the display manager; older versions set the panel's power mode through SurfaceControl. False when this
-     * phone allows neither.
+     * The phone's display panel off or on, the system still running (so the picture goes on), as scrcpy does. First the
+     * panel's own power mode (SurfaceControl): Android still takes the display as on, so touches keep working. Only
+     * where that is not possible, the display manager (Android 15+), which on some phones takes touches away with the
+     * light. The display is lit again the way it was darkened. False when this phone allows neither.
      */
     private fun displayPower(on: Boolean): Boolean {
-        if (android.os.Build.VERSION.SDK_INT >= 35) runCatching {
-            val c = Class.forName("android.hardware.display.DisplayManagerGlobal")
-            val dm = c.getMethod("getInstance").invoke(null)
-            val r = runCatching { c.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(dm, 0, on) }
-                .getOrElse { c.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(dm, 0, if (on) 2 else 1) }
-            if (r != false) return true
-        }.onFailure { log("display power (display manager): ${it.cause ?: it}") }
-        return runCatching {
-            val sc = Class.forName("android.view.SurfaceControl")
-            val set = sc.getMethod("setDisplayPowerMode", android.os.IBinder::class.java, Int::class.javaPrimitiveType)
-            val tokens = displayTokens(sc)
-            check(tokens.isNotEmpty()) { "no display" }
-            tokens.forEach { set.invoke(null, it, if (on) 2 else 0) }
-            true
-        }.onFailure { log("display power (SurfaceControl): ${it.cause ?: it}") }.getOrDefault(false)
+        val how = if (on) darkBy ?: "panel" else darkBy
+        if (how != "manager" && runCatching { panelPower(on) }.onFailure { log("display power (panel): ${it.cause ?: it}") }.isSuccess) {
+            if (!on && darkBy != "panel") log("display dark: panel power mode")
+            darkBy = if (on) null else "panel"; return true
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 35 && runCatching { managerPower(on) }.onFailure { log("display power (display manager): ${it.cause ?: it}") }.getOrDefault(false)) {
+            if (!on && darkBy != "manager") log("display dark: display manager (touch may not work while dark on this phone)")
+            darkBy = if (on) null else "manager"; return true
+        }
+        return false
+    }
+
+    /** How the display was darkened ("panel" or "manager"), null while lit. */
+    @Volatile private var darkBy: String? = null
+    private var panelSet: java.lang.reflect.Method? = null
+    private var panelTokens: List<android.os.IBinder>? = null
+
+    private fun panelPower(on: Boolean) {
+        val set = panelSet ?: Class.forName("android.view.SurfaceControl")
+            .getMethod("setDisplayPowerMode", android.os.IBinder::class.java, Int::class.javaPrimitiveType).also { panelSet = it }
+        val tokens = panelTokens ?: displayTokens(Class.forName("android.view.SurfaceControl")).also { panelTokens = it }
+        check(tokens.isNotEmpty()) { "no display" }
+        tokens.forEach { set.invoke(null, it, if (on) 2 else 0) }
+    }
+
+    private fun managerPower(on: Boolean): Boolean {
+        val c = Class.forName("android.hardware.display.DisplayManagerGlobal")
+        val dm = c.getMethod("getInstance").invoke(null)
+        val r = runCatching { c.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(dm, 0, on) }
+            .getOrElse { c.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(dm, 0, if (on) 2 else 1) }
+        return r != false
     }
 
     /** The phone's physical displays (Android 14 moved them to DisplayControl, in services.jar). */
@@ -264,24 +281,30 @@ object ScreenServer {
 
     /** The client's commands, until the connection ends (which ends the session). */
     private fun commands(inp: DataInputStream, up: GcmFrames) {
-        var downAt = 0L
+        var downAt = 0L; var lastAt = 0L
         try {
             while (true) {
                 when (val c = Up.parse(String(up.read(inp), Charsets.UTF_8)) ?: continue) {
                     is Up.Touch -> {
                         val now = SystemClock.uptimeMillis()
                         if (c.action == 'd') downAt = now
+                        // The finger's own timing (the client's, since the down), not when the network delivered it:
+                        // velocity, and so swipes and flings, come out as made, also when the network bunched them.
+                        // Never backwards, and at most a second ahead (a gesture whose start came late).
+                        val at = (if (c.action == 'd' || c.t < 0) now else minOf(now + 1000, downAt + c.t)).coerceAtLeast(if (c.action == 'd') now else lastAt)
+                        lastAt = at
                         val action = when (c.action) { 'd' -> MotionEvent.ACTION_DOWN; 'm' -> MotionEvent.ACTION_MOVE; else -> MotionEvent.ACTION_UP }
-                        val e = MotionEvent.obtain(downAt, now, action, c.x.toFloat(), c.y.toFloat(), 0)
+                        val e = MotionEvent.obtain(downAt, at, action, c.x.toFloat(), c.y.toFloat(), 0)
                         e.source = InputDevice.SOURCE_TOUCHSCREEN
                         inject(e); e.recycle()
+                        if (dark && action == MotionEvent.ACTION_UP) displayPower(false)
                     }
                     is Up.Key -> key(c.code, c.long)
                     is Up.Dark -> {
                         dark = c.on
                         val ok = displayPower(!c.on)
                         log("display ${if (c.on) "dark" else "lit"}: ${if (ok) "done" else "not possible on this phone"}")
-                        note("""{"dark":${c.on},"ok":$ok}""")
+                        note("""{"dark":${c.on},"ok":$ok,"how":"${darkBy ?: ""}"}""")
                     }
                     is Up.Quality -> {
                         maxW = c.maxW; bitRate = c.bitRate

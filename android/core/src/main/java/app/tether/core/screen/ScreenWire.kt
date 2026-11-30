@@ -149,14 +149,16 @@ object Down {
 
 /**
  * Up commands (client → server), one per frame, a letter, a space, its arguments:
- * `d x y` / `m x y` / `u x y` touch down / move / up (the phone's real pixels); `k code` a key (KeyEvent code), `l code`
+ * `d x y [t]` / `m x y [t]` / `u x y [t]` touch down / move / up (the phone's real pixels; t the ms since the down on
+ * the client's clock, so the phone sees the finger's real speed whatever the network did to the timing); `k code` a key (KeyEvent code), `l code`
  * a long press; typing into the focused text box: `t text` insert, `c text` composing text, `f` finish composing,
  * `x before after` delete around the cursor, `a` the box's action (Go, Send, Done…); `p 1` / `p 0` the phone's display
  * dark / lit (the picture goes on), `q width bitrate` the picture's quality, `g dots` unlock with a pattern (the dots 1-9,
  * row by row from the top left).
  */
 sealed class Up {
-    data class Touch(val action: Char, val x: Int, val y: Int) : Up()
+    /** [t]: ms since the gesture's down on the client's clock (the finger's real timing), -1 when not known. */
+    data class Touch(val action: Char, val x: Int, val y: Int, val t: Long = -1) : Up()
     data class Key(val code: Int, val long: Boolean) : Up()
     data class Text(val text: String) : Up()
     data class Composing(val text: String) : Up()
@@ -168,7 +170,7 @@ sealed class Up {
     data class Pattern(val dots: String) : Up()
 
     fun encode(): String = when (this) {
-        is Touch -> "$action $x $y"
+        is Touch -> if (t >= 0) "$action $x $y $t" else "$action $x $y"
         is Key -> "${if (long) 'l' else 'k'} $code"
         is Text -> "t $text"
         is Composing -> "c $text"
@@ -188,7 +190,10 @@ sealed class Up {
             val a = if (s.length > 2 && s[1] == ' ') s.substring(2) else ""
             fun ints(n: Int) = a.split(' ').takeIf { it.size == n }?.map { it.toIntOrNull() ?: return null }
             return when (c) {
-                'd', 'm', 'u' -> ints(2)?.let { (x, y) -> if (x >= 0 && y >= 0) Touch(c, x, y) else null }
+                'd', 'm', 'u' -> (ints(3) ?: ints(2))?.let { v ->
+                    val t = v.getOrNull(2)?.toLong() ?: -1L
+                    if (v[0] >= 0 && v[1] >= 0 && t >= -1) Touch(c, v[0], v[1], t) else null
+                }
                 'k', 'l' -> ints(1)?.let { (k) -> if (k in 1..400) Key(k, c == 'l') else null }
                 't' -> if (s.length > 2) Text(a) else null
                 'c' -> Composing(a)
@@ -303,12 +308,14 @@ object ScreenGeometry {
      * A touch at ([x], [y]) in a view [viewW]×[viewH] showing the phone's [realW]×[realH] screen letterboxed (fit, centred):
      * the phone's pixel, or null outside the picture.
      */
-    fun toPhone(x: Float, y: Float, viewW: Int, viewH: Int, realW: Int, realH: Int): Pair<Int, Int>? {
+    fun toPhone(x: Float, y: Float, viewW: Int, viewH: Int, realW: Int, realH: Int, clamp: Boolean = false): Pair<Int, Int>? {
         if (viewW <= 0 || viewH <= 0 || realW <= 0 || realH <= 0) return null
         val scale = minOf(viewW.toFloat() / realW, viewH.toFloat() / realH)
         val pw = realW * scale; val ph = realH * scale
         val left = (viewW - pw) / 2; val top = (viewH - ph) / 2
         val px = (x - left) / scale; val py = (y - top) / scale
+        // A finger that slides off the picture goes on at its edge (a gesture must end where it can), with [clamp].
+        if (clamp) return px.toInt().coerceIn(0, realW - 1) to py.toInt().coerceIn(0, realH - 1)
         if (px < 0 || py < 0 || px >= realW || py >= realH) return null
         return px.toInt() to py.toInt()
     }

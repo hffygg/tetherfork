@@ -126,6 +126,20 @@ class ScreenWireTest {
         assertNull("no dot 0", Up.parse("g 01234"))
     }
 
+    @Test fun touchesCarryTheFingersTimingAndOldOnesStillParse() {
+        assertEquals(Up.Touch('m', 10, 20, 135), Up.parse(Up.Touch('m', 10, 20, 135).encode()))
+        assertEquals(Up.Touch('d', 10, 20), Up.parse("d 10 20"))
+        assertEquals(-1L, (Up.parse("u 1 2") as Up.Touch).t)
+        assertNull(Up.parse("m 1 2 -5"))
+    }
+
+    /** A finger that slides off the picture stays on its edge, so the gesture can end; a down there is still nothing. */
+    @Test fun aGestureLeavingThePictureIsClampedToItsEdge() {
+        assertNull(ScreenGeometry.toPhone(270f, 10f, 540, 1300, 1080, 2340))
+        assertEquals(540 to 0, ScreenGeometry.toPhone(270f, 10f, 540, 1300, 1080, 2340, clamp = true))
+        assertEquals(1079 to 2339, ScreenGeometry.toPhone(600f, 1299f, 540, 1300, 1080, 2340, clamp = true))
+    }
+
     @Test fun patternPathGoesThroughEachDotCentre() {
         // A 300×300 grid at (100, 1000): dot centres 50, 150, 250 px into it.
         val path = ScreenGeometry.patternPath("1235", 100, 1000, 400, 1300, steps = 2)
