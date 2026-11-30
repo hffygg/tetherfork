@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- SIM phone app: on Samsung phones with Samsung's own chips (Exynos), **Muted** now uses Android's microphone mute
+  instead of Samsung's switch, which **Kept out of the call** uses. On a Galaxy S23 FE (One UI 8.5) Samsung's switch
+  was accepted but left the microphone in the call: the other side heard a faint late copy of the caller's voice ("like
+  in a hall"), gone with the phone in another room. The call still checks that the main phone's voice gets through and
+  turns the mute off if it does not.
 - SIM phone app: **the call screen no longer wakes the phone by itself.** Only a ringing call pops up (and turns the
   screen on, once); a call placed from the main phone, or one already answered, stays in the notification. The power
   button and Home now leave the call screen like any other app, and a call whose audio is on the main phone is no

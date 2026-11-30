@@ -95,8 +95,19 @@ object LocalMutes {
         else -> Plan(vendorMic = true, telecomMic = false, check = memory == null)
     }
 
-    /** The user's "mute" setting: as [plan], checked until this phone gave an answer that holds for this mute. */
+    /**
+     * The user's "mute" setting: as [plan], checked until this phone gave an answer that holds for this mute. On
+     * Samsung's own chips (Exynos) it is Android's mic mute instead of the tx key, so "Muted" is a second way where
+     * "Kept out of the call" (the tx key) left the mic in the call: a Galaxy S23 FE (Exynos 2200, One UI 8.5) took the
+     * key and its HAL logged it, yet its mic stayed in the uplink, and the far end heard the iPhone's voice with a faint
+     * late copy from the phone's own mic ("like in a hall"), gone with the phone in another room. Android's mute keeps
+     * the injected voice on Exynos ([CallAudio.Silence.telecomMuteKillsUplink] false), and the uplink check watches it.
+     */
     fun manualPlan(silence: CallAudio.Silence, memory: Memory?, inject: String? = null): Plan {
+        if (silence == CallAudio.Silence.SAMSUNG) {
+            if (memory == Memory.BREAKS_UPLINK) return Plan.NONE
+            return Plan(vendorMic = false, telecomMic = true, check = memory == null || memory == Memory.UNVERIFIED)
+        }
         val p = plan(silence, memory != Memory.BREAKS_UPLINK, check = true, inject = inject)
         if (!p.micMuted) return Plan.NONE
         return p.copy(check = memory == null || (memory == Memory.UNVERIFIED && !keepWhenBlind(p, silence)))

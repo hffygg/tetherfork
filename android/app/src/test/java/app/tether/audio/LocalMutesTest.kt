@@ -120,9 +120,13 @@ class LocalMutesTest {
     }
 
     @Test fun theUsersMuteSetting() {
+        // Samsung (Exynos): "Muted" is Android's mute, the second way where the tx key ("Kept out") left the mic in
+        // the call (Galaxy S23 FE, One UI 8.5: an echo of the caller's own voice from the phone's mic). Never both.
         val samsung = LocalMutes.manualPlan(Silence.SAMSUNG, null)
-        assertTrue(samsung.vendorMic && samsung.check)
-        assertFalse("blind, trusted key: no more checks", LocalMutes.manualPlan(Silence.SAMSUNG, Memory.UNVERIFIED).check)
+        assertTrue(samsung.telecomMic && samsung.check); assertFalse("not also the tx key", samsung.vendorMic)
+        assertTrue("Android's mute is watched while unverified", LocalMutes.manualPlan(Silence.SAMSUNG, Memory.UNVERIFIED).check)
+        assertFalse("held once: no more checks", LocalMutes.manualPlan(Silence.SAMSUNG, Memory.OK).check)
+        assertTrue("the automatic setting keeps the tx key", LocalMutes.autoPlan(Silence.SAMSUNG, null).vendorMic)
         val other = LocalMutes.manualPlan(Silence.OTHER, Memory.UNVERIFIED)
         assertTrue("Android's mute on request, still watched", other.telecomMic && other.check)
         assertEquals(LocalMutes.Plan.NONE, LocalMutes.manualPlan(Silence.SAMSUNG, Memory.BREAKS_UPLINK))
