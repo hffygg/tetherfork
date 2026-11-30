@@ -38,6 +38,10 @@ class ScreenConnection(
         /** A text box on the phone got focus: its EditorInfo inputType and imeOptions. */
         fun onFocus(type: Int, action: Int)
         fun onBlur()
+        /** Connected to [addr]; the key proof follows. */
+        fun onConnected(addr: String) {}
+        /** The first decoded picture is on the surface. */
+        fun onPicture() {}
         /** The connection ended: null when closed here, [UNREACHABLE] when no address answered, else the reason. */
         fun onEnd(error: String?)
     }
@@ -73,7 +77,7 @@ class ScreenConnection(
                 // The address outside apply: inside it, `port` would be the unconnected Socket's own (0).
                 val target = InetSocketAddress(a, port)
                 val s = runCatching { Socket().apply { connect(target, 2500); tcpNoDelay = true } }.getOrNull()
-                if (s != null) return s
+                if (s != null) { listener.onConnected(a); return s }
             }
             Thread.sleep(400)
         }
@@ -93,6 +97,7 @@ class ScreenConnection(
             up = GcmFrames(keys.key, keys.ivUp)
             val down = GcmFrames(keys.key, keys.ivDown)
             val info = MediaCodec.BufferInfo()
+            var pictured = false
             while (!closed) {
                 val f = down.read(inp)
                 when (f.firstOrNull()) {
@@ -117,7 +122,12 @@ class ScreenConnection(
                             c.queueInputBuffer(i, 0, nal.size, System.nanoTime() / 1000, flags)
                         }
                         // Every decoded picture at once: the lowest delay.
-                        while (true) { val o = c.dequeueOutputBuffer(info, 0); if (o >= 0) c.releaseOutputBuffer(o, true) else break }
+                        while (true) {
+                            val o = c.dequeueOutputBuffer(info, 0)
+                            if (o < 0) break
+                            c.releaseOutputBuffer(o, true)
+                            if (!pictured) { pictured = true; listener.onPicture() }
+                        }
                     }
                     Down.FOCUS -> runCatching { JSONObject(String(f, 1, f.size - 1)) }.getOrNull()?.let { listener.onFocus(it.optInt("type"), it.optInt("action")) }
                     Down.BLUR -> listener.onBlur()

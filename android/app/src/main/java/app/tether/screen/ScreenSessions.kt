@@ -65,6 +65,7 @@ object ScreenSessions {
 
     /** The answer to a client's start: the offer, or `{err}`. Blocks (the debugging connection): not on the main thread. */
     @Synchronized fun start(app: TetherApp, maxW: Int, bitRate: Int): JSONObject {
+        LinkLog.add("remote screen: a client asks for it")
         if (!enabled(app)) return err(ScreenWire.Refused.OFF)
         val addrs = addrs()
         if (addrs.isEmpty()) return err(ScreenWire.Refused.NO_NETWORK)
@@ -89,16 +90,21 @@ object ScreenSessions {
         val cmd = "pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; sleep 0.2; " +
             "(S=ScreenServer; setsid sh -c \"CLASSPATH=$apk exec app_process / app.tether.screen.\$S $args\" " +
             "</dev/null >/data/local/tmp/tether-screen.log 2>&1 &); sleep 0.5; echo launched"
-        val r = runCatching { Adb.get(app).shell(cmd) }
-        if (r.getOrNull()?.contains("launched") != true || !listening(port)) {
+        // Twice at most: a debugging connection that hangs is dropped and the second try opens a fresh one.
+        var launched = false
+        for (attempt in 1..2) {
+            val r = sh(app, cmd, 12)
+            if (r.contains("launched")) { launched = true; break }
+            LinkLog.add("remote screen: launch attempt $attempt failed: ${r.ifBlank { "no answer" }.take(160)}")
+        }
+        if (!launched || !listening(port)) {
             local = null
-            Log.w(TAG, "screen server not started: ${r.exceptionOrNull()?.message ?: r.getOrNull()}")
-            LinkLog.add("remote screen: the server did not start listening")
+            if (launched) LinkLog.add("remote screen: the server did not start listening")
             serverLog(app)
             return err(ScreenWire.Refused.FAILED)
         }
         running = true
-        LinkLog.add("remote screen: started for a client")
+        LinkLog.add("remote screen: server listening on ${addrs.size} address(es), offer sent")
         notify(app, true)
         return JSONObject().put("addrs", JSONArray(addrs.map { it.ip })).put("port", port).put("key", ScreenWire.hex(keys.key))
             .put("ivd", ScreenWire.hex(keys.ivDown)).put("ivu", ScreenWire.hex(keys.ivUp))
@@ -120,8 +126,27 @@ object ScreenSessions {
 
     /** The server's own log (its last lines) into the link log, so a problem report shows what it did. */
     private fun serverLog(app: TetherApp) {
-        val tail = runCatching { Adb.get(app).shell("tail -n 25 /data/local/tmp/tether-screen.log 2>/dev/null") }.getOrNull().orEmpty()
+        val tail = sh(app, "tail -n 25 /data/local/tmp/tether-screen.log 2>/dev/null", 8)
         tail.lines().filter { it.isNotBlank() }.forEach { LinkLog.add("remote screen server: ${it.take(220)}") }
+    }
+
+    private val shells = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "screen-adb").apply { isDaemon = true } }
+
+    /**
+     * A command over the debugging connection, given [seconds] at most: a session that stops answering (Wi-Fi changed,
+     * adbd restarted) would otherwise block it, and every other user of the connection, for good. On a timeout the
+     * connection is dropped so the next command opens a fresh one, as the call helper's launch does. The output, the
+     * error, or "" on a timeout.
+     */
+    private fun sh(app: TetherApp, cmd: String, seconds: Long): String {
+        val f = shells.submit<String> { Adb.get(app).shell(cmd) }
+        return try { f.get(seconds, java.util.concurrent.TimeUnit.SECONDS) } catch (t: Throwable) {
+            f.cancel(true)
+            val why = if (t is java.util.concurrent.TimeoutException) "no answer in $seconds s" else ((t.cause ?: t).message ?: t.javaClass.simpleName)
+            Log.w(TAG, "adb: $why")
+            Adb.reset()
+            "error: $why"
+        }
     }
 
     /** Ends the session (the server also ends by itself when its connection closes). Blocks briefly. */
@@ -129,7 +154,7 @@ object ScreenSessions {
         if (!running && local == null) return
         running = false; local = null
         serverLog(app)
-        runCatching { Adb.get(app).shell("pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; echo stopped") }
+        sh(app, "pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; echo stopped", 8)
         notify(app, false)
         LinkLog.add("remote screen: stopped")
     }
@@ -143,12 +168,15 @@ object ScreenSessions {
         val ours = "${app.packageName}/${RemoteKeyboard::class.java.name}"
         if (Settings.Secure.getString(app.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) != ours) return
         val before = app.prefs.getString(PREF_KEYBOARD_BEFORE, null)?.takeIf { SAFE.matches(it) }
-        runCatching { Adb.get(app).shell((if (before != null) "ime set $before" else "ime reset") + "; ime disable $ours") }
+        sh(app, (if (before != null) "ime set $before" else "ime reset") + "; ime disable $ours", 10)
     }
 
     private val SAFE = Regex("[A-Za-z0-9._/]{3,200}")
 
-    private fun err(code: String) = JSONObject().put("err", code)
+    private fun err(code: String): JSONObject {
+        LinkLog.add("remote screen: refused ($code)")
+        return JSONObject().put("err", code)
+    }
 
     private fun notify(app: TetherApp, on: Boolean) {
         val nm = app.getSystemService(NotificationManager::class.java) ?: return

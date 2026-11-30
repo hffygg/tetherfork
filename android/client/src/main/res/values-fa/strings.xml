@@ -339,6 +339,7 @@
     <string name="screen_key_vol_down">صدا −</string>
     <string name="screen_key_vol_up">صدا +</string>
     <string name="screen_key_power">روشن/خاموش</string>
+    <string name="net_refresh">به‌روزرسانی</string>
     <string name="screen_try_again">دوباره امتحان کنید</string>
     <string name="screen_err_not_connected">به گوشی اندرویدی وصل نیستید.</string>
     <string name="screen_err_update">تتر گوشی اندرویدی هنوز صفحهٔ راه دور ندارد: به‌روزش کنید.</string>
@@ -347,6 +348,8 @@
     <string name="screen_err_no_network">گوشی اندرویدی در هیچ شبکهٔ محلی نیست: وای‌فای یا هات‌اسپاتش را روشن کنید.</string>
     <string name="screen_err_failed">گوشی اندرویدی نتوانست صفحه‌اش را راه بیندازد.</string>
     <string name="screen_err_ended">اتصال قطع شد.</string>
+    <string name="screen_err_no_answer">گوشی اندرویدی جواب نداد. یک بار Tether را روی آن باز کنید و دوباره امتحان کنید.</string>
+    <string name="screen_err_no_picture">وصل شد، ولی تصویری از گوشی اندرویدی نرسید.</string>
     <string name="screen_unreachable_title">دو گوشی به هم دسترسی ندارند</string>
     <string name="screen_unreachable_text">صفحه از راه شبکهٔ محلی می‌آید: همان وای‌فای، هات‌اسپات یکی از دو گوشی یا یک VPN. بعضی شبکه‌های عمومی دستگاه‌ها را از هم جدا نگه می‌دارند.</string>
     <string name="screen_hotspot_on">روشن کردن هات‌اسپات گوشی اندرویدی</string>

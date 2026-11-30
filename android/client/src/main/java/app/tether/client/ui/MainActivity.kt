@@ -1337,7 +1337,7 @@ class MainActivity : Activity() {
         val hostStatus = s.status
         val battery = hostStatus?.optInt("battery", -1)?.takeIf { connected && it in 0..100 }
             ?.let { getString(R.string.battery, it, if (hostStatus.optBoolean("charging")) getString(R.string.link_plugged) else "") }
-        if (connected && s.net == null && s.netPending == null) s.refreshNet()
+        if (connected && !s.netKnown && s.netPending == null) s.refreshNet()
         if (page != null) {
             linkViews.pageHeading(box, page.title) { closeLinkSection() }
             box.addView(when (page) {
@@ -1491,6 +1491,9 @@ class MainActivity : Activity() {
             }
             s.netPending?.let { sw.addView(label(getString(R.string.waiting_for_phone), R.color.muted, 13f)) }
             s.netError?.let { sw.addView(label(if (it == "no_answer") getString(R.string.err_no_answer) else it, R.color.warn, 13f)) }
+            if (s.netPending == null) sw.addView(button(getString(R.string.net_refresh), Look.TEXT, iconId = R.drawable.ic_refresh) {
+                s.refreshNet(now = true); render()
+            }.apply { (layoutParams as? LinearLayout.LayoutParams)?.gravity = Gravity.END })
 
         }
 

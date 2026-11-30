@@ -167,6 +167,19 @@ class RemoteScreenActivity : Activity() {
         else -> null
     }
 
+    /** The Android phone's answer can take a while (it starts its server over its debugging connection), not forever. */
+    private val noAnswer = Runnable {
+        app.journal.add("remote screen: no answer from the Android phone")
+        screenExtension.stop(screenExtension.session(app.extensions.sessions(screenExtension)))
+        problem(getString(R.string.screen_err_no_answer))
+    }
+
+    /** Connected but nothing to show: said instead of a black screen. */
+    private val noPicture = Runnable {
+        app.journal.add("remote screen: connected, but no picture")
+        problem(getString(R.string.screen_err_no_picture))
+    }
+
     private fun startSession() {
         blocked()?.let { problem(it); return }
         if (!surfaceUp || connection != null) return
@@ -176,19 +189,24 @@ class RemoteScreenActivity : Activity() {
             else -> {
                 hidePanel()
                 subtitle.text = getString(R.string.screen_connecting)
+                app.journal.add("remote screen: asked the Android phone")
                 if (!screenExtension.start(s, 1080, 6_000_000)) problem(getString(R.string.screen_err_not_connected))
+                else { main.removeCallbacks(noAnswer); main.postDelayed(noAnswer, OFFER_WAIT_MS) }
             }
         }
     }
 
     private fun stopSession() {
+        main.removeCallbacks(noAnswer); main.removeCallbacks(noPicture)
         connection?.close(); connection = null
         screenExtension.stop(screenExtension.session(app.extensions.sessions(screenExtension)))
         hideKeyboard()
     }
 
     private fun onOffer(o: JSONObject) {
+        main.removeCallbacks(noAnswer)
         if (!surfaceUp || isFinishing) return
+        app.journal.add("remote screen: answer: " + o.optString("err").ifEmpty { "offer, ${o.optJSONArray("addrs")?.length() ?: 0} address(es)" })
         o.optString("err").takeIf { it.isNotEmpty() }?.let { err ->
             problem(getString(when (err) {
                 ScreenWire.Refused.OFF -> R.string.screen_err_off
@@ -208,11 +226,20 @@ class RemoteScreenActivity : Activity() {
                 video.holder.setFixedSize(w, h)
                 subtitle.text = getString(R.string.screen_live)
                 fitVideo()
+                app.journal.add("remote screen: phone screen ${realW}x$realH, video ${w}x$h")
+                main.removeCallbacks(noPicture); main.postDelayed(noPicture, PICTURE_WAIT_MS)
+            }.let { }
+            override fun onConnected(addr: String) = main.post { app.journal.add("remote screen: connected") }.let { }
+            override fun onPicture() = main.post {
+                main.removeCallbacks(noPicture)
+                app.journal.add("remote screen: first picture")
             }.let { }
             override fun onFocus(type: Int, action: Int) = main.post { showKeyboard(type, action) }.let { }
             override fun onBlur() = main.post { hideKeyboard() }.let { }
             override fun onEnd(error: String?) = main.post {
                 connection = null
+                main.removeCallbacks(noPicture)
+                app.journal.add("remote screen: ended" + (error?.let { ": ${it.take(120)}" } ?: ""))
                 if (isFinishing || error == null) return@post
                 hideKeyboard()
                 if (error == ScreenConnection.UNREACHABLE) unreachable() else problem(getString(R.string.screen_err_ended))
@@ -414,3 +441,8 @@ class RemoteScreenActivity : Activity() {
         views.forEach { addView(it) }
     }
 }
+
+/** How long the Android phone may take to start its screen (two launch tries over its debugging connection, then the wait for its server). */
+private const val OFFER_WAIT_MS = 45_000L
+/** After the picture's size, how long the first picture may take. */
+private const val PICTURE_WAIT_MS = 10_000L

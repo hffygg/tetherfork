@@ -9,6 +9,8 @@
   own encrypted connection; Tether's link only carries the request and a one-time key, as the extension
   `x.tether.screen`. Off until turned on in the SIM phone's Settings, which shows a notification with Stop while it is
   viewed. See [docs/REMOTE-SCREEN.md](docs/REMOTE-SCREEN.md).
+- Android client: the Link tab's **Network** page has a **Refresh** button, and asks again by itself (every 10 s) after
+  an answer like "helper did not answer", instead of keeping that answer until a switch is flipped.
 
 - SIM phone app: on Samsung phones with Samsung's own chips (Exynos), **Muted** now uses Android's microphone mute
   instead of Samsung's switch, which **Kept out of the call** uses. On a Galaxy S23 FE (One UI 8.5) Samsung's switch

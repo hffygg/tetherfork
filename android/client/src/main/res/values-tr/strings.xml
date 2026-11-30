@@ -336,6 +336,7 @@
     <string name="screen_key_vol_down">Ses −</string>
     <string name="screen_key_vol_up">Ses +</string>
     <string name="screen_key_power">Güç</string>
+    <string name="net_refresh">Yenile</string>
     <string name="screen_try_again">Tekrar dene</string>
     <string name="screen_err_not_connected">Android telefona bağlı değil.</string>
     <string name="screen_err_update">Android telefondaki Tether\'da henüz uzak ekran yok: güncelleyin.</string>
@@ -344,6 +345,8 @@
     <string name="screen_err_no_network">Android telefon yerel bir ağda değil: Wi-Fi\'ını ya da hotspot\'unu açın.</string>
     <string name="screen_err_failed">Android telefon ekranını başlatamadı.</string>
     <string name="screen_err_ended">Bağlantı sona erdi.</string>
+    <string name="screen_err_no_answer">Android telefon yanıt vermedi. Üzerinde Tether\'i bir kez açın, sonra yeniden deneyin.</string>
+    <string name="screen_err_no_picture">Bağlandı, ama Android telefondan görüntü gelmedi.</string>
     <string name="screen_unreachable_title">Telefonlar birbirine ulaşamıyor</string>
     <string name="screen_unreachable_text">Ekran yerel ağ üzerinden gelir: aynı Wi-Fi, telefonlardan birinin hotspot\'u ya da bir VPN. Bazı halka açık ağlar cihazları birbirinden ayırır.</string>
     <string name="screen_hotspot_on">Android telefonun hotspot\'unu aç</string>
