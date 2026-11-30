@@ -90,16 +90,16 @@ object ScreenSessions {
         val cmd = "pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; sleep 0.2; " +
             "(S=ScreenServer; setsid sh -c \"CLASSPATH=$apk exec app_process / app.tether.screen.\$S $args\" " +
             "</dev/null >/data/local/tmp/tether-screen.log 2>&1 &); sleep 0.5; echo launched"
-        // Twice at most: a debugging connection that hangs is dropped and the second try opens a fresh one.
-        var launched = false
+        // Twice at most. The launch's answer can be lost while the server did start: then it is listening and used.
+        var up = false
         for (attempt in 1..2) {
-            val r = sh(app, cmd, 12)
-            if (r.contains("launched")) { launched = true; break }
-            LinkLog.add("remote screen: launch attempt $attempt failed: ${r.ifBlank { "no answer" }.take(160)}")
+            val r = sh(app, cmd, 8, until = "launched")
+            up = listening(port, if (r.contains("launched")) 8000 else 1500)
+            if (up) break
+            LinkLog.add("remote screen: launch attempt $attempt: ${r.ifBlank { "no answer" }.take(160)}, not listening")
         }
-        if (!launched || !listening(port)) {
+        if (!up) {
             local = null
-            if (launched) LinkLog.add("remote screen: the server did not start listening")
             serverLog(app)
             return err(ScreenWire.Refused.FAILED)
         }
@@ -138,8 +138,8 @@ object ScreenSessions {
      * connection is dropped so the next command opens a fresh one, as the call helper's launch does. The output, the
      * error, or "" on a timeout.
      */
-    private fun sh(app: TetherApp, cmd: String, seconds: Long): String {
-        val f = shells.submit<String> { Adb.get(app).shell(cmd) }
+    private fun sh(app: TetherApp, cmd: String, seconds: Long, until: String? = null): String {
+        val f = shells.submit<String> { Adb.get(app).shell(cmd, until) }
         return try { f.get(seconds, java.util.concurrent.TimeUnit.SECONDS) } catch (t: Throwable) {
             f.cancel(true)
             val why = if (t is java.util.concurrent.TimeoutException) "no answer in $seconds s" else ((t.cause ?: t).message ?: t.javaClass.simpleName)
@@ -154,7 +154,8 @@ object ScreenSessions {
         if (!running && local == null) return
         running = false; local = null
         serverLog(app)
-        sh(app, "pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; echo stopped", 8)
+        // Read up to "stopped" only: adbd may keep the stream open after the command is done.
+        sh(app, "pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; echo stopped", 8, until = "stopped")
         notify(app, false)
         LinkLog.add("remote screen: stopped")
     }

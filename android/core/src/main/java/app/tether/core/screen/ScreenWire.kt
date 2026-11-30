@@ -217,9 +217,28 @@ class NalSplitter(private val emit: (ByteArray) -> Unit) {
         buf.reset()
     }
 
-    fun pump(inp: InputStream) {
+    /**
+     * The unit read so far, at once, when the stream pauses. A unit normally ends only where the next one starts, but
+     * screenrecord writes a picture only when the screen changes: without this, each change would show only with the
+     * next one. Zeros at the end may begin the next start code: kept for it.
+     */
+    fun idle() {
+        if (!started) return
+        val bytes = buf.toByteArray()
+        if (bytes.size > zeros) emit(START + bytes.copyOf(bytes.size - zeros))
+        buf.reset()
+        repeat(zeros) { buf.write(0) }
+    }
+
+    /** Units from [inp] until it ends; a unit goes out once the stream has paused for [quietMs] after it. */
+    fun pump(inp: InputStream, quietMs: Long = 2) {
         val chunk = ByteArray(64 * 1024)
-        while (true) { val n = inp.read(chunk); if (n < 0) break; feed(chunk, n) }
+        while (true) {
+            val n = inp.read(chunk); if (n < 0) break
+            feed(chunk, n)
+            // A picture is written in one go: a short pause in the stream is its end.
+            if (inp.available() == 0) { Thread.sleep(quietMs); if (inp.available() == 0) idle() }
+        }
         end()
     }
 

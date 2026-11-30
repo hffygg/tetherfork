@@ -86,6 +86,36 @@ class ScreenWireTest {
         assertEquals(listOf(7, 8, 5), units.map(NalSplitter::type))
     }
 
+    /** A picture goes out when the stream pauses after it, not only when the next one starts (a still screen). */
+    @Test fun videoUnitGoesOutWhenTheStreamPauses() {
+        val units = ArrayList<ByteArray>()
+        val s = NalSplitter { units += it }
+        s.feed(byteArrayOf(0, 0, 0, 1, 0x65, 7, 8, 0, 0))
+        s.idle()
+        assertEquals("out before the next unit", 1, units.size)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0x65, 7, 8), units[0])
+        // The zeros kept were the next start code's: that unit comes whole, and nothing empty in between.
+        s.feed(byteArrayOf(0, 1, 0x41, 5)); s.idle()
+        assertEquals(2, units.size)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0x41, 5), units[1])
+        s.idle(); s.end()
+        assertEquals(2, units.size)
+
+        // Through pump: each piece the pipe gives, then a pause, is a unit at once.
+        val got = ArrayList<ByteArray>()
+        val pieces = ArrayDeque(listOf(byteArrayOf(0, 0, 0, 1, 0x67, 1), byteArrayOf(0, 0, 0, 1, 0x65, 2)))
+        val pipe = object : java.io.InputStream() {
+            override fun read() = throw UnsupportedOperationException()
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (pieces.isEmpty()) { assertEquals("both out before the end", 2, got.size); return -1 }
+                val p = pieces.removeFirst(); p.copyInto(b, off); return p.size
+            }
+            override fun available() = 0
+        }
+        NalSplitter { got += it }.pump(pipe, quietMs = 0)
+        assertEquals(listOf(7, 5), got.map(NalSplitter::type))
+    }
+
     @Test fun videoSizeAndTouchMapping() {
         assertEquals(1072 to 2320, ScreenGeometry.video(1080, 2340, 1080))
         assertEquals(720 to 1552, ScreenGeometry.video(1080, 2340, 720))

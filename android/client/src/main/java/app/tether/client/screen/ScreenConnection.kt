@@ -96,7 +96,6 @@ class ScreenConnection(
             out = DataOutputStream(BufferedOutputStream(raw))
             up = GcmFrames(keys.key, keys.ivUp)
             val down = GcmFrames(keys.key, keys.ivDown)
-            val info = MediaCodec.BufferInfo()
             var pictured = false
             while (!closed) {
                 val f = down.read(inp)
@@ -105,12 +104,30 @@ class ScreenConnection(
                         val (rw, rh, w, h) = Down.readSize(f).toList()
                         listener.onSize(rw, rh, w, h)
                         runCatching { codec?.stop(); codec?.release() }
-                        codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                        val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
                             configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
                                 setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                                // Snapdragon's decoder otherwise holds up to 12 pictures back; other decoders ignore these.
+                                setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+                                setInteger("vendor.qti-ext-dec-picture-order.enable", 1)
                             }, surface, null, 0)
                             start()
                         }
+                        codec = c
+                        // Each decoded picture shown the moment it is ready, not when the next one arrives.
+                        Thread({
+                            val info = MediaCodec.BufferInfo()
+                            try {
+                                while (!closed) {
+                                    val o = c.dequeueOutputBuffer(info, 20_000)
+                                    if (o >= 0) {
+                                        c.releaseOutputBuffer(o, true)
+                                        if (!pictured) { pictured = true; listener.onPicture() }
+                                    }
+                                }
+                            } catch (_: Throwable) { /* the decoder was stopped: a new one, or the end */ }
+                        }, "screen-display").apply { isDaemon = true; start() }
                     }
                     Down.VIDEO -> codec?.let { c ->
                         val nal = f.copyOfRange(1, f.size)
@@ -120,13 +137,6 @@ class ScreenConnection(
                         if (i >= 0) {
                             c.getInputBuffer(i)!!.apply { clear(); put(nal) }
                             c.queueInputBuffer(i, 0, nal.size, System.nanoTime() / 1000, flags)
-                        }
-                        // Every decoded picture at once: the lowest delay.
-                        while (true) {
-                            val o = c.dequeueOutputBuffer(info, 0)
-                            if (o < 0) break
-                            c.releaseOutputBuffer(o, true)
-                            if (!pictured) { pictured = true; listener.onPicture() }
                         }
                     }
                     Down.FOCUS -> runCatching { JSONObject(String(f, 1, f.size - 1)) }.getOrNull()?.let { listener.onFocus(it.optInt("type"), it.optInt("action")) }
