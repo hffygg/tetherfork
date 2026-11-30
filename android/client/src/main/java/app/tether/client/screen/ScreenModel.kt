@@ -57,6 +57,37 @@ object ScreenModel {
      * digit keys and Enter, or a password as text into its box (Tether's keyboard types it) and the box's action.
      * Each step with the pause after it, in ms.
      */
+    /** The picture's quality: how wide (pixels, at most the phone's own) and how many bits a second. */
+    enum class Quality(val maxW: Int, val bitRate: Int) {
+        /** For a slow or busy network: smaller and lighter. */
+        FAST(720, 2_000_000),
+        BALANCED(1080, 6_000_000),
+        /** The phone's full width, for small text. */
+        SHARP(2160, 12_000_000);
+
+        companion object { fun of(name: String?) = entries.firstOrNull { it.name == name } ?: BALANCED }
+    }
+
+    /**
+     * A pattern as the phone counts it: a line between two dots passes over the dot between them (1→3 over 2), which
+     * joins the pattern unless it is in already. Dots 1-9 row by row; [path] in the order the finger met them.
+     */
+    fun patternDots(path: List<Int>): String {
+        val out = ArrayList<Int>()
+        for (d in path) {
+            if (d in out) continue
+            out.lastOrNull()?.let { p ->
+                val (r0, c0) = (p - 1) / 3 to (p - 1) % 3; val (r1, c1) = (d - 1) / 3 to (d - 1) % 3
+                if ((r0 + r1) % 2 == 0 && (c0 + c1) % 2 == 0) {
+                    val mid = (r0 + r1) / 2 * 3 + (c0 + c1) / 2 + 1
+                    if (mid !in out) out += mid
+                }
+            }
+            out += d
+        }
+        return out.joinToString("")
+    }
+
     fun unlock(secret: String, w: Int, h: Int): List<Pair<Up, Long>> {
         val x = w / 2
         val steps = ArrayList<Pair<Up, Long>>()

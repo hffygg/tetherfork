@@ -135,6 +135,11 @@ object Down {
     const val FOCUS: Byte = 2
     /** The text box lost focus. */
     const val BLUR: Byte = 3
+    /**
+     * What a command did, UTF-8 JSON: `{dark: bool, ok: bool}` after [Up.Dark] (ok false: this phone's display could
+     * not be turned off), `{pattern: "drawn" | "not-found"}` after [Up.Pattern].
+     */
+    const val NOTE: Byte = 4
 
     fun size(realW: Int, realH: Int, w: Int, h: Int): ByteArray =
         ByteBuffer.allocate(17).put(SIZE).putInt(realW).putInt(realH).putInt(w).putInt(h).array()
@@ -146,7 +151,9 @@ object Down {
  * Up commands (client → server), one per frame, a letter, a space, its arguments:
  * `d x y` / `m x y` / `u x y` touch down / move / up (the phone's real pixels); `k code` a key (KeyEvent code), `l code`
  * a long press; typing into the focused text box: `t text` insert, `c text` composing text, `f` finish composing,
- * `x before after` delete around the cursor, `a` the box's action (Go, Send, Done…).
+ * `x before after` delete around the cursor, `a` the box's action (Go, Send, Done…); `p 1` / `p 0` the phone's display
+ * dark / lit (the picture goes on), `q width bitrate` the picture's quality, `g dots` unlock with a pattern (the dots 1-9,
+ * row by row from the top left).
  */
 sealed class Up {
     data class Touch(val action: Char, val x: Int, val y: Int) : Up()
@@ -156,6 +163,9 @@ sealed class Up {
     object FinishComposing : Up()
     data class Delete(val before: Int, val after: Int) : Up()
     object Action : Up()
+    data class Dark(val on: Boolean) : Up()
+    data class Quality(val maxW: Int, val bitRate: Int) : Up()
+    data class Pattern(val dots: String) : Up()
 
     fun encode(): String = when (this) {
         is Touch -> "$action $x $y"
@@ -165,6 +175,9 @@ sealed class Up {
         FinishComposing -> "f"
         is Delete -> "x $before $after"
         Action -> "a"
+        is Dark -> "p ${if (on) 1 else 0}"
+        is Quality -> "q $maxW $bitRate"
+        is Pattern -> "g $dots"
     }
 
     companion object {
@@ -182,6 +195,9 @@ sealed class Up {
                 'f' -> FinishComposing.takeIf { s.length == 1 }
                 'x' -> ints(2)?.let { (b, af) -> if (b in 0..10_000 && af in 0..10_000) Delete(b, af) else null }
                 'a' -> Action.takeIf { s.length == 1 }
+                'p' -> when (a) { "1" -> Dark(true); "0" -> Dark(false); else -> null }
+                'q' -> ints(2)?.let { (w, r) -> if (w in 360..2160 && r in 500_000..20_000_000) Quality(w, r) else null }
+                'g' -> Pattern(a).takeIf { ScreenGeometry.validPattern(a) }
                 else -> null
             }
         }
@@ -251,6 +267,31 @@ class NalSplitter(private val emit: (ByteArray) -> Unit) {
 
 /** Sizes and coordinates, the same on both sides. */
 object ScreenGeometry {
+    /** A pattern: 4 to 9 of the dots 1-9, none twice. */
+    fun validPattern(dots: String): Boolean =
+        dots.length in 4..9 && dots.all { it in '1'..'9' } && dots.toSet().size == dots.length
+
+    /**
+     * Where a pattern's finger goes on the lock screen's pattern grid (its view's bounds [l],[t],[r],[b]): the dots'
+     * centres in order, with [steps] points between each two, so the drag passes over every dot like a finger would.
+     */
+    fun patternPath(dots: String, l: Int, t: Int, r: Int, b: Int, steps: Int = 6): List<Pair<Int, Int>> {
+        fun centre(d: Char): Pair<Int, Int> {
+            val i = d - '1'
+            return l + (r - l) * (2 * (i % 3) + 1) / 6 to t + (b - t) * (2 * (i / 3) + 1) / 6
+        }
+        val pts = dots.map(::centre)
+        val path = ArrayList<Pair<Int, Int>>()
+        for (k in pts.indices) {
+            if (k > 0) {
+                val (x0, y0) = pts[k - 1]; val (x1, y1) = pts[k]
+                for (s in 1 until steps) path += x0 + (x1 - x0) * s / steps to y0 + (y1 - y0) * s / steps
+            }
+            path += pts[k]
+        }
+        return path
+    }
+
     /** The video's size for a screen [w]×[h] at most [maxW] wide: multiples of 16 (what encoders take), aspect kept. */
     fun video(w: Int, h: Int, maxW: Int): Pair<Int, Int> {
         val vw = (minOf(maxW, w) / 16 * 16).coerceAtLeast(16)

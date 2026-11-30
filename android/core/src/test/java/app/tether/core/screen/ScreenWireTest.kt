@@ -116,6 +116,25 @@ class ScreenWireTest {
         assertEquals(listOf(7, 5), got.map(NalSplitter::type))
     }
 
+    @Test fun phaseTwoCommandsRoundTripAndBadOnesAreRefused() {
+        for (u in listOf(Up.Dark(true), Up.Dark(false), Up.Quality(720, 2_000_000), Up.Pattern("14789")))
+            assertEquals(u, Up.parse(u.encode()))
+        assertNull(Up.parse("p 2"))
+        assertNull("too wide", Up.parse("q 9999 2000000"))
+        assertNull("too few dots", Up.parse("g 123"))
+        assertNull("a dot twice", Up.parse("g 12321"))
+        assertNull("no dot 0", Up.parse("g 01234"))
+    }
+
+    @Test fun patternPathGoesThroughEachDotCentre() {
+        // A 300×300 grid at (100, 1000): dot centres 50, 150, 250 px into it.
+        val path = ScreenGeometry.patternPath("1235", 100, 1000, 400, 1300, steps = 2)
+        assertEquals(150 to 1050, path.first())
+        assertEquals(250 to 1150, path.last())
+        assertTrue((350 to 1050) in path)
+        assertEquals("start, a midpoint per line, each dot", 4 + 3, path.size)
+    }
+
     @Test fun videoSizeAndTouchMapping() {
         assertEquals(1072 to 2320, ScreenGeometry.video(1080, 2340, 1080))
         assertEquals(720 to 1552, ScreenGeometry.video(1080, 2340, 720))

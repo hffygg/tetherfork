@@ -67,6 +67,16 @@ class RemoteScreenActivity : Activity() {
     private var typing = false
     private var surfaceUp = false
     private val pins by lazy { PinStore(this) }
+    private val prefs by lazy { getSharedPreferences("remote_screen", MODE_PRIVATE) }
+    private var quality: ScreenModel.Quality
+        get() = ScreenModel.Quality.of(prefs.getString(PREF_QUALITY, null))
+        set(v) = prefs.edit().putString(PREF_QUALITY, v.name).apply()
+    /** Keep the Android phone's display dark while viewing (remembered). */
+    private var dark: Boolean
+        get() = prefs.getBoolean(PREF_DARK, false)
+        set(v) = prefs.edit().putBoolean(PREF_DARK, v).apply()
+    /** This connection was asked to darken the display already. */
+    private var darkSent = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +94,7 @@ class RemoteScreenActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(iconButton(R.drawable.ic_lock_open, getString(R.string.screen_unlock), onLong = { unlockDialog() }) { unlock() })
             addView(iconButton(R.drawable.ic_fullscreen, getString(R.string.screen_full)) { setFull(true) })
+            addView(moreButton())
         }
         column.addView(top)
 
@@ -118,7 +129,7 @@ class RemoteScreenActivity : Activity() {
                 label(phoneName(), size = 14f).apply { setSingleLine(); setPadding(0, 0, dp(12), 0) }))
             addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
             addView(pill(iconButton(R.drawable.ic_lock_open, getString(R.string.screen_unlock), onLong = { unlockDialog() }) { unlock() },
-                iconButton(R.drawable.ic_fullscreen_exit, getString(R.string.screen_full_exit)) { setFull(false) }))
+                iconButton(R.drawable.ic_fullscreen_exit, getString(R.string.screen_full_exit)) { setFull(false) }, moreButton()))
         }
         root.addView(pillsTop, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         pillBottom = pill(*keys().map { (icon, text, code) -> iconButton(icon, getString(text)) { send(Up.Key(code, false)) } }.toTypedArray())
@@ -190,7 +201,8 @@ class RemoteScreenActivity : Activity() {
                 hidePanel()
                 subtitle.text = getString(R.string.screen_connecting)
                 app.journal.add("remote screen: asked the Android phone")
-                if (!screenExtension.start(s, 1080, 6_000_000)) problem(getString(R.string.screen_err_not_connected))
+                val q = quality
+                if (!screenExtension.start(s, q.maxW, q.bitRate)) problem(getString(R.string.screen_err_not_connected))
                 else { main.removeCallbacks(noAnswer); main.postDelayed(noAnswer, OFFER_WAIT_MS) }
             }
         }
@@ -217,6 +229,7 @@ class RemoteScreenActivity : Activity() {
             return
         }
         val keys = ScreenConnection.keysOf(o) ?: return problem(getString(R.string.screen_err_failed))
+        darkSent = false
         val a = o.optJSONArray("addrs")
         val phone = (0 until (a?.length() ?: 0)).map { ScreenModel.Net(a!!.optString(it), 32) }
         val addrs = ScreenModel.order(phone, localNets())
@@ -224,11 +237,13 @@ class RemoteScreenActivity : Activity() {
             override fun onSize(realW: Int, realH: Int, w: Int, h: Int) = main.post {
                 this@RemoteScreenActivity.realW = realW; this@RemoteScreenActivity.realH = realH; videoW = w; videoH = h
                 video.holder.setFixedSize(w, h)
-                subtitle.text = getString(R.string.screen_live)
                 fitVideo()
+                if (dark && !darkSent) { darkSent = true; send(Up.Dark(true)) }
+                liveText()
                 app.journal.add("remote screen: phone screen ${realW}x$realH, video ${w}x$h")
                 main.removeCallbacks(noPicture); main.postDelayed(noPicture, PICTURE_WAIT_MS)
             }.let { }
+            override fun onNote(note: JSONObject) = main.post { onNoteMain(note) }.let { }
             override fun onConnected(addr: String) = main.post { app.journal.add("remote screen: connected") }.let { }
             override fun onPicture() = main.post {
                 main.removeCallbacks(noPicture)
@@ -327,33 +342,159 @@ class RemoteScreenActivity : Activity() {
 
     // ------------------------------------------------------------------ unlock
 
-    /** One tap with a remembered PIN; else (and on a long press) the PIN sheet. */
+    /** One tap with a remembered PIN, password or pattern; else (and on a long press) the unlock sheet. */
     private fun unlock() {
         val saved = pins.load()
-        if (saved != null) runUnlock(saved) else unlockDialog()
+        when {
+            saved == null -> unlockDialog()
+            pins.isPattern -> runPattern(saved)
+            else -> runUnlock(saved)
+        }
     }
 
+    /** The unlock sheet: a PIN or password typed, or a pattern drawn; remembered on request. */
     private fun unlockDialog() {
+        var usePattern = pins.has && pins.isPattern
         val pin = EditText(this).apply {
             hint = getString(R.string.screen_pin_hint); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             textSize = 20f; setTextColor(col(R.color.text)); setHintTextColor(col(R.color.muted)); setSingleLine()
         }
+        val hint = label("", R.color.muted, 14f)
+        lateinit var dialog: AlertDialog
+        val pad = PatternPad(this) { dots -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = dots.isNotEmpty() }
         val remember = CheckBox(this).apply { text = getString(R.string.screen_pin_remember); isChecked = pins.has; setTextColor(col(R.color.text)) }
+        val kinds = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun show() {
+            pin.visibility = if (usePattern) View.GONE else View.VISIBLE
+            pad.visibility = if (usePattern) View.VISIBLE else View.GONE
+            hint.text = getString(if (usePattern) R.string.screen_pattern_text else R.string.screen_unlock_text)
+            kinds.removeAllViews()
+            kinds.addView(button(getString(R.string.screen_pin_kind), if (usePattern) Look.TONAL else Look.FILLED) { usePattern = false; show() },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            kinds.addView(button(getString(R.string.screen_pattern_kind), if (usePattern) Look.FILLED else Look.TONAL) { usePattern = true; show() },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = !usePattern || pad.dots.isNotEmpty()
+            if (!usePattern) pin.requestFocus()
+        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
-            addView(label(getString(R.string.screen_unlock_text), R.color.muted, 14f))
-            addView(pin); addView(remember)
+            addView(kinds); addView(hint)
+            addView(pin)
+            addView(pad, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8) })
+            addView(remember)
             addView(label(getString(R.string.screen_pin_remember_note), R.color.muted, 12f))
         }
-        AlertDialog.Builder(this).setTitle(getString(R.string.screen_unlock_title, phoneName())).setView(box)
+        dialog = AlertDialog.Builder(this).setTitle(getString(R.string.screen_unlock_title, phoneName()))
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setPositiveButton(R.string.screen_unlock) { _, _ ->
-                val secret = pin.text.toString()
-                if (remember.isChecked && secret.isNotEmpty()) pins.save(secret) else if (!remember.isChecked) pins.forget()
-                runUnlock(secret)
+                val secret = if (usePattern) pad.dots else pin.text.toString()
+                if (remember.isChecked && secret.isNotEmpty()) { pins.save(secret); pins.isPattern = usePattern }
+                else if (!remember.isChecked) pins.forget()
+                if (usePattern) runPattern(secret) else runUnlock(secret)
             }
             .setNegativeButton(android.R.string.cancel, null)
             .apply { if (pins.has) setNeutralButton(R.string.screen_pin_forget) { _, _ -> pins.forget() } }
-            .show()
+            .create()
+        dialog.setOnShowListener { show() }
+        dialog.show()
+    }
+
+    /** The pattern is drawn on the Android phone itself: it finds the pattern grid on its lock screen. */
+    private fun runPattern(dots: String) {
+        if (connection == null || !ScreenGeometry.validPattern(dots)) return
+        Toast.makeText(this, R.string.screen_unlocking, Toast.LENGTH_SHORT).show()
+        send(Up.Pattern(dots))
+    }
+
+    // ------------------------------------------------------------------ more: dark display, quality, screenshot
+
+    private fun moreButton(): View {
+        lateinit var b: View
+        b = iconButton(R.drawable.ic_more_vert, getString(R.string.screen_more)) { showMore(b) }
+        return b
+    }
+
+    private fun showMore(anchor: View) {
+        android.widget.PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, R.string.screen_dark).apply { isCheckable = true; isChecked = dark }
+            val q = menu.addSubMenu(0, 2, 1, getString(R.string.screen_quality_now, qualityName(quality)))
+            for ((i, v) in ScreenModel.Quality.entries.withIndex())
+                q.add(1, 10 + i, i, qualityName(v)).apply { isCheckable = true; isChecked = v == quality }
+            q.setGroupCheckable(1, true, true)
+            menu.add(0, 3, 2, R.string.screen_screenshot)
+            menu.add(0, 4, 3, R.string.screen_unlock_settings)
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> applyDark(!dark)
+                    3 -> screenshot()
+                    4 -> unlockDialog()
+                    in 10..12 -> applyQuality(ScreenModel.Quality.entries[item.itemId - 10])
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    private fun qualityName(q: ScreenModel.Quality) = getString(when (q) {
+        ScreenModel.Quality.FAST -> R.string.screen_quality_fast
+        ScreenModel.Quality.BALANCED -> R.string.screen_quality_balanced
+        ScreenModel.Quality.SHARP -> R.string.screen_quality_sharp
+    })
+
+    private fun applyDark(on: Boolean) {
+        dark = on
+        if (connection != null) { darkSent = on; send(Up.Dark(on)) }
+        liveText()
+    }
+
+    /** The new quality at once: the Android phone restarts its picture with it (no reconnecting). */
+    private fun applyQuality(q: ScreenModel.Quality) {
+        if (q == quality) return
+        quality = q
+        send(Up.Quality(q.maxW, q.bitRate))
+        Toast.makeText(this, getString(R.string.screen_quality_now, qualityName(q)), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun onNoteMain(note: JSONObject) {
+        if (note.has("dark") && note.optBoolean("dark") && !note.optBoolean("ok")) {
+            dark = false; liveText()
+            Toast.makeText(this, R.string.screen_dark_failed, Toast.LENGTH_LONG).show()
+        }
+        if (note.optString("pattern") == "not-found") Toast.makeText(this, R.string.screen_pattern_not_found, Toast.LENGTH_LONG).show()
+        app.journal.add("remote screen: phone says $note")
+    }
+
+    private fun liveText() {
+        if (connection == null || typing) return
+        subtitle.text = getString(if (dark) R.string.screen_live_dark else R.string.screen_live)
+    }
+
+    /** The picture as shown now, saved to Pictures/Tether (protected screens are black in it too). */
+    private fun screenshot() {
+        if (connection == null || videoW == 0 || !video.holder.surface.isValid) return
+        val bmp = android.graphics.Bitmap.createBitmap(videoW, videoH, android.graphics.Bitmap.Config.ARGB_8888)
+        android.view.PixelCopy.request(video, bmp, { result ->
+            if (result != android.view.PixelCopy.SUCCESS) { Toast.makeText(this, R.string.screen_screenshot_failed, Toast.LENGTH_SHORT).show(); return@request }
+            Thread({
+                val ok = runCatching { saveScreenshot(bmp) }.getOrDefault(false)
+                main.post { Toast.makeText(this, if (ok) R.string.screen_screenshot_saved else R.string.screen_screenshot_failed, Toast.LENGTH_SHORT).show() }
+            }, "screen-shot").start()
+        }, main)
+    }
+
+    private fun saveScreenshot(bmp: android.graphics.Bitmap): Boolean {
+        val name = "Tether_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".png"
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/Tether")
+            put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        contentResolver.openOutputStream(uri)?.use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } ?: return false
+        contentResolver.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+        return true
     }
 
     private fun runUnlock(secret: String) {
@@ -382,7 +523,7 @@ class RemoteScreenActivity : Activity() {
     private fun hideKeyboard() {
         if (!typing) return
         typing = false
-        if (connection != null) subtitle.text = getString(R.string.screen_live)
+        if (connection != null) liveText()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(catcher.windowToken, 0)
     }
 
@@ -446,3 +587,5 @@ class RemoteScreenActivity : Activity() {
 private const val OFFER_WAIT_MS = 45_000L
 /** After the picture's size, how long the first picture may take. */
 private const val PICTURE_WAIT_MS = 10_000L
+private const val PREF_QUALITY = "quality"
+private const val PREF_DARK = "dark"

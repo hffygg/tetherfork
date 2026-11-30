@@ -42,6 +42,8 @@ class ScreenConnection(
         fun onConnected(addr: String) {}
         /** The first decoded picture is on the surface. */
         fun onPicture() {}
+        /** What a command did on the phone (Down.NOTE): `{dark, ok}` or `{pattern}`. */
+        fun onNote(note: JSONObject) {}
         /** The connection ended: null when closed here, [UNREACHABLE] when no address answered, else the reason. */
         fun onEnd(error: String?)
     }
@@ -141,6 +143,7 @@ class ScreenConnection(
                     }
                     Down.FOCUS -> runCatching { JSONObject(String(f, 1, f.size - 1)) }.getOrNull()?.let { listener.onFocus(it.optInt("type"), it.optInt("action")) }
                     Down.BLUR -> listener.onBlur()
+                    Down.NOTE -> runCatching { JSONObject(String(f, 1, f.size - 1)) }.getOrNull()?.let(listener::onNote)
                 }
             }
             listener.onEnd(null)

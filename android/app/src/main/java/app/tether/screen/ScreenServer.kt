@@ -41,6 +41,13 @@ object ScreenServer {
     @Volatile private var keyboard: DataOutputStream? = null
     private lateinit var down: GcmFrames
     private lateinit var out: DataOutputStream
+    /** The picture's quality now (the client can change it during the session). */
+    @Volatile private var maxW = 1080
+    @Volatile private var bitRate = 6_000_000
+    /** The client asked for the phone's display dark (the picture goes on). */
+    @Volatile private var dark = false
+    /** The lock screen's pattern grid, once found in this session (l, t, r, b). */
+    @Volatile private var patternBounds: IntArray? = null
 
     @JvmStatic fun main(args: Array<String>) {
         try { run(args) } catch (t: Throwable) { log("ended: $t") }
@@ -54,6 +61,8 @@ object ScreenServer {
         if (restored) return
         restored = true
         runCatching { record?.destroy() }
+        // The display lit again whatever happened (a dark phone nobody controls would look dead).
+        if (dark) runCatching { displayPower(true) }
         // The keyboard used before the session, back (Tether's is only for the session).
         val ours = args.getOrNull(8).orEmpty(); val before = args.getOrNull(9).orEmpty()
         if (ours.isNotEmpty()) {
@@ -66,8 +75,8 @@ object ScreenServer {
         require(args.size >= 10) { "arguments" }
         val port = args[0].toInt()
         val keys = ScreenKeys(ScreenWire.unhex(args[1]), ScreenWire.unhex(args[2]), ScreenWire.unhex(args[3]))
-        val maxW = args[4].toInt().coerceIn(360, 2160)
-        val bitRate = args[5].toInt().coerceIn(500_000, 20_000_000)
+        maxW = args[4].toInt().coerceIn(360, 2160)
+        bitRate = args[5].toInt().coerceIn(500_000, 20_000_000)
         val localPort = args[6].toInt()
         val localToken = args[7]
         val ourKeyboard = args[8]
@@ -111,25 +120,128 @@ object ScreenServer {
         out = DataOutputStream(BufferedOutputStream(rawOut, 64 * 1024))
         down = GcmFrames(keys.key, keys.ivDown)
         val up = GcmFrames(keys.key, keys.ivUp)
-        val (w, h) = screenSize()
-        val (vw, vh) = ScreenGeometry.video(w, h, maxW)
-        send(Down.size(w, h, vw, vh))
-        log("screen ${w}x$h, video ${vw}x$vh at $bitRate bit/s")
         Thread({ commands(raw, up) }, "screen-input").apply { isDaemon = true; start() }
-        // While controlled, the phone stays awake (screenrecord stops on a dark display).
-        Thread({ while (!s.isClosed) { Thread.sleep(15_000); if (!s.isClosed) key(KeyEvent.KEYCODE_WAKEUP, false) } }, "screen-awake")
-            .apply { isDaemon = true; start() }
-        video(s, vw, vh, bitRate)
+        // While controlled, the phone stays awake (screenrecord stops on a sleeping display); a dark display stays dark.
+        Thread({
+            while (!s.isClosed) {
+                Thread.sleep(15_000)
+                if (!s.isClosed) { key(KeyEvent.KEYCODE_WAKEUP, false); if (dark) displayPower(false) }
+            }
+        }, "screen-awake").apply { isDaemon = true; start() }
+        video(s)
     }
 
     private fun send(frame: ByteArray) = synchronized(this) { down.write(out, frame) }
 
-    /** screenrecord's H.264, one NAL unit per frame; restarted when it stops (3 minutes at most on older Android). */
-    private fun video(s: Socket, vw: Int, vh: Int, bitRate: Int) {
+    private fun note(json: String) { runCatching { send(byteArrayOf(Down.NOTE) + json.toByteArray()) } }
+
+    /**
+     * The phone's display panel off or on, the system still running (so the picture goes on), as scrcpy does: Android
+     * 15+ asks the display manager; older versions set the panel's power mode through SurfaceControl. False when this
+     * phone allows neither.
+     */
+    private fun displayPower(on: Boolean): Boolean {
+        if (android.os.Build.VERSION.SDK_INT >= 35) runCatching {
+            val c = Class.forName("android.hardware.display.DisplayManagerGlobal")
+            val dm = c.getMethod("getInstance").invoke(null)
+            val r = runCatching { c.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(dm, 0, on) }
+                .getOrElse { c.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(dm, 0, if (on) 2 else 1) }
+            if (r != false) return true
+        }.onFailure { log("display power (display manager): ${it.cause ?: it}") }
+        return runCatching {
+            val sc = Class.forName("android.view.SurfaceControl")
+            val set = sc.getMethod("setDisplayPowerMode", android.os.IBinder::class.java, Int::class.javaPrimitiveType)
+            val tokens = displayTokens(sc)
+            check(tokens.isNotEmpty()) { "no display" }
+            tokens.forEach { set.invoke(null, it, if (on) 2 else 0) }
+            true
+        }.onFailure { log("display power (SurfaceControl): ${it.cause ?: it}") }.getOrDefault(false)
+    }
+
+    /** The phone's physical displays (Android 14 moved them to DisplayControl, in services.jar). */
+    private fun displayTokens(sc: Class<*>): List<android.os.IBinder> {
+        val sdk = android.os.Build.VERSION.SDK_INT
+        if (sdk >= 34) runCatching {
+            val f = Class.forName("com.android.internal.os.ClassLoaderFactory")
+            val create = f.getDeclaredMethod("createClassLoader", String::class.java, String::class.java, String::class.java,
+                ClassLoader::class.java, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, String::class.java)
+            val loader = create.invoke(null, "/system/framework/services.jar", null, null, ClassLoader.getSystemClassLoader(), 0, true, null) as ClassLoader
+            val dc = loader.loadClass("com.android.server.display.DisplayControl")
+            Runtime::class.java.getDeclaredMethod("loadLibrary0", Class::class.java, String::class.java).apply { isAccessible = true }
+                .invoke(Runtime.getRuntime(), dc, "android_servers")
+            val ids = dc.getMethod("getPhysicalDisplayIds").invoke(null) as LongArray
+            val token = dc.getMethod("getPhysicalDisplayToken", Long::class.javaPrimitiveType)
+            return ids.toList().mapNotNull { token.invoke(null, it) as? android.os.IBinder }
+        }
+        if (sdk >= 29) runCatching {
+            val ids = sc.getMethod("getPhysicalDisplayIds").invoke(null) as LongArray
+            val token = sc.getMethod("getPhysicalDisplayToken", Long::class.javaPrimitiveType)
+            return ids.toList().mapNotNull { token.invoke(null, it) as? android.os.IBinder }
+        }
+        return listOfNotNull(runCatching { sc.getMethod("getBuiltInDisplay", Int::class.javaPrimitiveType).invoke(null, 0) as? android.os.IBinder }.getOrNull())
+    }
+
+    /**
+     * Unlocks with a pattern, blind (the lock screen is hidden from capture): wakes the phone, swipes up, finds the
+     * pattern grid in the screen's layout (`uiautomator dump`: accessibility sees the lock screen) and drags through
+     * the dots like a finger.
+     */
+    private fun pattern(dots: String) {
+        val (w, h) = screenSize()
+        key(KeyEvent.KEYCODE_WAKEUP, false)
+        Thread.sleep(400)
+        drag(listOf(w / 2 to h * 85 / 100) + (1..8).map { w / 2 to h * (85 - it * 6) / 100 }, 15)
+        Thread.sleep(900)
+        val b = patternBounds ?: findPatternGrid()?.also { patternBounds = it }
+        if (b == null) { log("pattern: no pattern grid on the lock screen"); note("""{"pattern":"not-found"}"""); return }
+        drag(ScreenGeometry.patternPath(dots, b[0], b[1], b[2], b[3]), 12)
+        log("pattern: drawn")
+        note("""{"pattern":"drawn"}""")
+    }
+
+    /** The lock screen's pattern view (LockPatternView), from a dump of the screen's layout; null when there is none. */
+    private fun findPatternGrid(): IntArray? {
+        repeat(2) {
+            sh("uiautomator", "dump", "/data/local/tmp/tether-ui.xml")
+            val xml = runCatching { java.io.File("/data/local/tmp/tether-ui.xml").readText() }.getOrDefault("")
+            runCatching { java.io.File("/data/local/tmp/tether-ui.xml").delete() }
+            val m = Regex("""<node[^>]*?(?:LockPatternView|lockPatternView|pattern_view|patternView)[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"""")
+                .find(xml)
+            if (m != null) return m.groupValues.drop(1).map { it.toInt() }.toIntArray()
+            Thread.sleep(500)
+        }
+        return null
+    }
+
+    /** A finger drag through [points], [stepMs] apart. */
+    private fun drag(points: List<Pair<Int, Int>>, stepMs: Long) {
+        if (points.isEmpty()) return
+        val downAt = SystemClock.uptimeMillis()
+        fun touch(action: Int, p: Pair<Int, Int>) {
+            val e = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, p.first.toFloat(), p.second.toFloat(), 0)
+            e.source = InputDevice.SOURCE_TOUCHSCREEN; inject(e); e.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN, points.first())
+        for (p in points.drop(1)) { Thread.sleep(stepMs); touch(MotionEvent.ACTION_MOVE, p) }
+        Thread.sleep(stepMs)
+        touch(MotionEvent.ACTION_UP, points.last())
+    }
+
+    /**
+     * screenrecord's H.264, one NAL unit per frame; restarted when it stops (3 minutes at most on older Android) and when
+     * the client changes the quality (a new size is told first, so the client starts a new decoder).
+     */
+    private fun video(s: Socket) {
         var unlimited = true
         var empty = 0
+        var sent: Pair<Int, Int>? = null
+        val (w, h) = screenSize()
         while (!s.isClosed) {
             key(KeyEvent.KEYCODE_WAKEUP, false)
+            if (dark) displayPower(false)
+            val (vw, vh) = ScreenGeometry.video(w, h, maxW)
+            if (sent != vw to vh) { send(Down.size(w, h, vw, vh)); sent = vw to vh }
+            log("screen ${w}x$h, video ${vw}x$vh at $bitRate bit/s")
             val cmd = mutableListOf("screenrecord", "--output-format=h264", "--size", "${vw}x$vh", "--bit-rate", "$bitRate")
             if (unlimited) cmd += "--time-limit=0"
             cmd += "-"
@@ -165,6 +277,19 @@ object ScreenServer {
                         inject(e); e.recycle()
                     }
                     is Up.Key -> key(c.code, c.long)
+                    is Up.Dark -> {
+                        dark = c.on
+                        val ok = displayPower(!c.on)
+                        log("display ${if (c.on) "dark" else "lit"}: ${if (ok) "done" else "not possible on this phone"}")
+                        note("""{"dark":${c.on},"ok":$ok}""")
+                    }
+                    is Up.Quality -> {
+                        maxW = c.maxW; bitRate = c.bitRate
+                        log("quality: ${c.maxW} px wide at ${c.bitRate} bit/s")
+                        // screenrecord ends; the video loop starts it again with the new quality.
+                        runCatching { record?.destroy() }
+                    }
+                    is Up.Pattern -> Thread({ pattern(c.dots) }, "screen-pattern").apply { isDaemon = true; start() }
                     // Typing goes to Tether's keyboard, which writes into the focused box.
                     else -> keyboard?.let { k -> runCatching { synchronized(k) { k.writeUTF(c.encode()); k.flush() } } }
                 }

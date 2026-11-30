@@ -9,6 +9,10 @@
   own encrypted connection; Tether's link only carries the request and a one-time key, as the extension
   `x.tether.screen`. Off until turned on in the SIM phone's Settings, which shows a notification with Stop while it is
   viewed. See [docs/REMOTE-SCREEN.md](docs/REMOTE-SCREEN.md).
+- Remote screen, more (its **⋮** menu): **keep the SIM phone's display dark** while you control it, the picture's
+  **quality** (Fast / Balanced / Sharp, changed live), a **screenshot** saved to Pictures/Tether, and **Unlock with a
+  pattern**: drawn once on the main phone, then drawn on the SIM phone's lock screen for you. Each picture now shows as
+  soon as the SIM phone's screen changes (it waited for the next change before).
 - Android client: the Link tab's **Network** page has a **Refresh** button, and asks again by itself (every 10 s) after
   an answer like "helper did not answer", instead of keeping that answer until a switch is flipped.
 

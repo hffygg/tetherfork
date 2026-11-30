@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The Android phone's unlock PIN or password, remembered on request so Unlock is one tap: encrypted with a key that
+ * The Android phone's unlock PIN, password or pattern, remembered on request so Unlock is one tap: encrypted with a key that
  * lives in this phone's Android Keystore (never leaves it, not in backups), the ciphertext in the app's preferences.
  */
 class PinStore(context: Context) {
@@ -40,7 +40,14 @@ class PinStore(context: Context) {
         String(c.doFinal(b, 12, b.size - 12))
     }.getOrNull()
 
-    fun forget() = prefs.edit().remove(PREF).apply()
+    fun forget() = prefs.edit().remove(PREF).remove(PREF_PATTERN).apply()
 
-    private companion object { const val ALIAS = "tether-remote-screen-unlock"; const val PREF = "unlock" }
+    /** The remembered secret is a pattern (its dots, [app.tether.core.screen.Up.Pattern]), not a PIN or password. */
+    var isPattern: Boolean
+        get() = prefs.getBoolean(PREF_PATTERN, false)
+        set(v) = prefs.edit().putBoolean(PREF_PATTERN, v).apply()
+
+    private companion object {
+        const val ALIAS = "tether-remote-screen-unlock"; const val PREF = "unlock"; const val PREF_PATTERN = "unlock_pattern"
+    }
 }

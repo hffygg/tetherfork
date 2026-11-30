@@ -122,4 +122,22 @@ class RemoteScreenTest {
         assertEquals(listOf(Up.Text("pass word"), Up.Action), pw.drop(11))
         assertEquals("no secret: only wake and swipe", 11, ScreenModel.unlock("", 1000, 2000).size)
     }
+
+    /** As the phone counts a pattern: a line over a dot not yet in takes it in; one already in is crossed. */
+    @Test fun aPatternCountsTheDotsItsLinesPassOver() {
+        assertEquals("123", ScreenModel.patternDots(listOf(1, 3)))
+        assertEquals("15963", ScreenModel.patternDots(listOf(1, 9, 3)))
+        assertEquals("51237", ScreenModel.patternDots(listOf(5, 1, 3, 7)))
+        assertEquals("215963", ScreenModel.patternDots(listOf(2, 1, 9, 3)))
+        assertEquals("not opposite through a centre", "1678", ScreenModel.patternDots(listOf(1, 6, 7, 8)))
+        assertEquals("a dot twice counts once", "1478", ScreenModel.patternDots(listOf(1, 4, 1, 7, 8)))
+    }
+
+    @Test fun qualityPresetsFallBackToBalanced() {
+        assertEquals(ScreenModel.Quality.BALANCED, ScreenModel.Quality.of(null))
+        assertEquals(ScreenModel.Quality.BALANCED, ScreenModel.Quality.of("nonsense"))
+        assertEquals(ScreenModel.Quality.FAST, ScreenModel.Quality.of("FAST"))
+        // Each one is a quality the phone accepts.
+        for (q in ScreenModel.Quality.entries) assertEquals(Up.Quality(q.maxW, q.bitRate), Up.parse(Up.Quality(q.maxW, q.bitRate).encode()))
+    }
 }
