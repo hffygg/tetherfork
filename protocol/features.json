@@ -287,7 +287,19 @@
   "activities": {
     "app:app.tether.ui.MainActivity": [
       {"file": "android/app/src/test/java/app/tether/screens/EveryScreenOpensTest.kt", "tests": ["english", "persian", "turkish"]},
-      {"file": "android/app/src/test/java/app/tether/screens/PhoneMainScreenTest.kt", "tests": ["oneScreenWithLinkThisPhoneSetupAudioAndHelp", "thePermissionsStepRequestsThem", "pairShowsTheCodeAndTheOldAppForm", "aDevicePairingWhileTheCodeIsUpSaysAllSet", "aPairedClientIsListedAndCanBeUnpaired", "theMicrophoneAndTheCallScreenAreSetHere", "theProblemReportIsSharedAsAFileOrCopied", "theLanguageIsChosenFromTheList"]}
+      {"file": "android/app/src/test/java/app/tether/screens/PhoneMainScreenTest.kt", "tests": ["setupStartsWithPermissionsAndRequestsThem", "homeShowsStatusThisPhoneAndOpensAllSubScreens"]}
+    ],
+    "app:app.tether.ui.PairActivity": [
+      {"file": "android/app/src/test/java/app/tether/screens/EveryScreenOpensTest.kt", "tests": ["english", "persian", "turkish"]},
+      {"file": "android/app/src/test/java/app/tether/screens/PhoneMainScreenTest.kt", "tests": ["pairShowsTheCodeWithItsTimeAndTheOldAppForm", "aPairedClientIsListedAndCanBeUnpaired"]}
+    ],
+    "app:app.tether.ui.SettingsActivity": [
+      {"file": "android/app/src/test/java/app/tether/screens/EveryScreenOpensTest.kt", "tests": ["english", "persian", "turkish"]},
+      {"file": "android/app/src/test/java/app/tether/screens/PhoneMainScreenTest.kt", "tests": ["settingsHasMicCallScreenUpdatesAndLanguage"]}
+    ],
+    "app:app.tether.ui.HelpActivity": [
+      {"file": "android/app/src/test/java/app/tether/screens/EveryScreenOpensTest.kt", "tests": ["english", "persian", "turkish"]},
+      {"file": "android/app/src/test/java/app/tether/screens/PhoneMainScreenTest.kt", "tests": ["helpHasSelfTestHelperAdbLinkLogAndProblemReport"]}
     ],
     "app:app.tether.ui.DialerActivity": [
       {"file": "android/app/src/test/java/app/tether/screens/EveryScreenOpensTest.kt", "tests": ["english", "persian", "turkish"]},
