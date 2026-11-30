@@ -312,4 +312,12 @@
         <item quantity="one">%1$d adım kaldı</item>
         <item quantity="other">%1$d adım kaldı</item>
     </plurals>
+    <string name="screen_setting">Uzak ekran</string>
+    <string name="screen_setting_sub">Ana telefonunuz bu telefonun ekranını yerel ağ üzerinden (aynı Wi-Fi, bir hotspot ya da VPN) görüp kontrol edebilir. Siz açmadıkça kapalıdır.</string>
+    <string name="channel_screen">Uzak ekran</string>
+    <string name="screen_viewing_title">Ana telefonunuz bu telefonu görüntülüyor</string>
+    <string name="screen_viewing_text">Uzak ekran açık. Bitirmek için Durdur\'a dokunun.</string>
+    <string name="screen_stop">Durdur</string>
+    <string name="screen_keyboard_name">Tether uzak klavye</string>
+    <string name="screen_keyboard_line">Ana telefonunuzdan yazılıyor</string>
 </resources>

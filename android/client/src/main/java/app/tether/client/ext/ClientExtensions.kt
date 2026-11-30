@@ -9,4 +9,8 @@ import app.tether.core.ext.TetherExtension
  */
 fun clientExtensions(): List<TetherExtension> = listOf(
     EchoExtension(),
+    screenExtension,   // the remote screen (docs/REMOTE-SCREEN.md)
 )
+
+/** The remote screen's extension, one per process: the Link tab and the viewer use it. */
+val screenExtension = ScreenClientExtension()

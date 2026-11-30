@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tether's keyboard for the remote screen: no settings, no subtypes; it only types what the client sends. -->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android" />

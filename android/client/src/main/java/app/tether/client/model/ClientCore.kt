@@ -43,6 +43,9 @@ class ClientCore(val state: ClientState, val calls: CallTracker, private val aud
 
     private fun caps() = if (extLink == null) emptyList() else extensions.caps()
 
+    /** The Android phone's extension status fields (`status.ext`, protocol §7.5) from its last status, by extension id. */
+    @Volatile var extStatus: org.json.JSONObject? = null; private set
+
     fun message(m: Message) {
         when (m.t) {
             T.CALL_STATE -> calls.handle(Call.of(m.b))
@@ -59,7 +62,10 @@ class ClientCore(val state: ClientState, val calls: CallTracker, private val aud
             T.AUDIO_STOP -> audio.remoteStopped()
             else -> {
                 val l = extLink
-                if (m.t == T.STATUS && l != null) extensions.peerCaps(l, m.b.optJSONArray(Ext.CAPS))
+                if (m.t == T.STATUS && l != null) {
+                    extensions.peerCaps(l, m.b.optJSONArray(Ext.CAPS))
+                    extStatus = m.b.optJSONObject(Ext.STATUS)
+                }
                 // Extension types and errors answering an extension's request; everything else as before.
                 if (l == null || !extensions.route(l, m)) state.received(m.t, m.b, m.re)
             }

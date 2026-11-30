@@ -323,4 +323,12 @@
     <string name="ui_main_phone_sub">تماس از خود این گوشی، وقتی دستگاه دیگری نزدیک نیست</string>
     <string name="take_here">تماس را اینجا بگیر</string>
     <string name="channel_calls_quiet">تماس در جریان (بی‌صدا)</string>
+    <string name="screen_setting">صفحهٔ راه دور</string>
+    <string name="screen_setting_sub">گوشی اصلی شما می‌تواند صفحهٔ این گوشی را از راه شبکهٔ محلی (همان وای‌فای، هات‌اسپات یا VPN) ببیند و کنترل کند. تا روشنش نکنید خاموش است.</string>
+    <string name="channel_screen">صفحهٔ راه دور</string>
+    <string name="screen_viewing_title">گوشی اصلی شما این گوشی را می‌بیند</string>
+    <string name="screen_viewing_text">صفحهٔ راه دور روشن است. برای پایان، «توقف» را بزنید.</string>
+    <string name="screen_stop">توقف</string>
+    <string name="screen_keyboard_name">صفحه‌کلید راه دور تتر</string>
+    <string name="screen_keyboard_line">در حال تایپ از گوشی اصلی شما</string>
 </resources>

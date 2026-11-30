@@ -85,6 +85,13 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The remote screen (docs/REMOTE-SCREEN.md): the Android phone's screen, live, with touch and typing. -->
+        <activity
+            android:name=".ui.RemoteScreenActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+
         <activity
             android:name=".ui.ScheduledActivity"
             android:exported="false" />
