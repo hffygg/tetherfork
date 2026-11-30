@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Android client: **text notifications show a message-bubble icon** in the status bar and the notification shade
+  instead of the Tether phone icon. Call and missed-call notifications keep the phone icon.
+
 - SIM phone app: on Samsung phones with Samsung's own chips (Exynos), **Muted** now uses Android's microphone mute
   instead of Samsung's switch, which **Kept out of the call** uses. On a Galaxy S23 FE (One UI 8.5) Samsung's switch
   was accepted but left the microphone in the call: the other side heard a faint late copy of the caller's voice ("like
