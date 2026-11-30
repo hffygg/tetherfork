@@ -38,7 +38,10 @@ The **⋮** menu:
   (the phone's full width, 12 Mbit/s). It changes at once, without reconnecting, and is remembered.
 - **Screenshot:** the picture as shown, saved on the client to Pictures/Tether.
 
-While a client is viewing, the Android phone shows a notification with **Stop**.
+While a client is viewing, the Android phone shows a notification with **Stop**. During a session it runs its display
+at 60 Hz (half the frames to record on a 120 Hz phone, so it stays cooler); its setting is put back at the end. Each
+side pings the other every 5 s: a phone that hears nothing for 20 s (the other one left the network or slept) ends the
+session, so nothing keeps running.
 
 ## How it works
 

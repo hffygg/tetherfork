@@ -97,6 +97,10 @@ class ScreenConnection(
             raw.write(ScreenAuth.proof(keys.key, challenge)); raw.flush()
             out = DataOutputStream(BufferedOutputStream(raw))
             up = GcmFrames(keys.key, keys.ivUp)
+            // A phone that vanished sends no pings: the session ends instead of waiting for ever.
+            s.soTimeout = ScreenWire.SILENT_MS
+            Thread({ while (!closed && !s.isClosed) { Thread.sleep(ScreenWire.PING_MS); send(Up.Ping) } }, "screen-ping")
+                .apply { isDaemon = true; start() }
             val down = GcmFrames(keys.key, keys.ivDown)
             var pictured = false
             while (!closed) {

@@ -3,8 +3,19 @@ package app.tether.client.screen
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
-/** This phone's local IPv4 networks (Wi-Fi, a hotspot it joined or hosts, a VPN), never the mobile data link. */
-fun localNets(): List<ScreenModel.Net> = runCatching {
+private var cached: Pair<Long, List<ScreenModel.Net>>? = null
+
+/**
+ * This phone's local IPv4 networks (Wi-Fi, a hotspot it joined or hosts, a VPN), never the mobile data link. Looked up
+ * at most every 10 s ([fresh]: now): the Link tab asks on every redraw.
+ */
+@Synchronized fun localNets(fresh: Boolean = false): List<ScreenModel.Net> {
+    val now = android.os.SystemClock.elapsedRealtime()
+    cached?.let { (at, nets) -> if (!fresh && now - at < 10_000) return nets }
+    return lookUp().also { cached = now to it }
+}
+
+private fun lookUp(): List<ScreenModel.Net> = runCatching {
     NetworkInterface.getNetworkInterfaces().toList()
         .filter { ni -> ni.isUp && !ni.isLoopback && MOBILE.none { ni.name.startsWith(it) } }
         .flatMap { ni ->

@@ -28,6 +28,9 @@ import javax.crypto.spec.SecretKeySpec
  */
 object ScreenWire {
     const val EXTENSION = "x.tether.screen"
+    /** Each side sends a ping this often (ms); nothing heard for [SILENT_MS] ends the session (a vanished phone). */
+    const val PING_MS = 5_000L
+    const val SILENT_MS = 20_000
     /** Client → phone, a request: `{w?, bitrate?}`. Answered with [OFFER]. */
     const val START = "$EXTENSION.start"
     /**
@@ -140,6 +143,8 @@ object Down {
      * not be turned off), `{pattern: "drawn" | "not-found"}` after [Up.Pattern].
      */
     const val NOTE: Byte = 4
+    /** Nothing: sent every [ScreenWire.PING_MS] so the client can tell a quiet screen from a phone that is gone. */
+    const val PING: Byte = 5
 
     fun size(realW: Int, realH: Int, w: Int, h: Int): ByteArray =
         ByteBuffer.allocate(17).put(SIZE).putInt(realW).putInt(realH).putInt(w).putInt(h).array()
@@ -168,6 +173,8 @@ sealed class Up {
     data class Dark(val on: Boolean) : Up()
     data class Quality(val maxW: Int, val bitRate: Int) : Up()
     data class Pattern(val dots: String) : Up()
+    /** Nothing: sent every [ScreenWire.PING_MS] so the phone can tell an idle viewer from one that is gone. */
+    object Ping : Up()
 
     fun encode(): String = when (this) {
         is Touch -> if (t >= 0) "$action $x $y $t" else "$action $x $y"
@@ -180,6 +187,7 @@ sealed class Up {
         is Dark -> "p ${if (on) 1 else 0}"
         is Quality -> "q $maxW $bitRate"
         is Pattern -> "g $dots"
+        Ping -> "z"
     }
 
     companion object {
@@ -203,6 +211,7 @@ sealed class Up {
                 'p' -> when (a) { "1" -> Dark(true); "0" -> Dark(false); else -> null }
                 'q' -> ints(2)?.let { (w, r) -> if (w in 360..2160 && r in 500_000..20_000_000) Quality(w, r) else null }
                 'g' -> Pattern(a).takeIf { ScreenGeometry.validPattern(a) }
+                'z' -> Ping.takeIf { s.length == 1 }
                 else -> null
             }
         }

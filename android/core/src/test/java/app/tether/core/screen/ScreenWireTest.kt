@@ -69,7 +69,7 @@ class ScreenWireTest {
             Up.Text("سلام دوست من"), Up.Text("two\nlines"), Up.Text(" "), Up.Composing("سل"), Up.Composing(""), Up.FinishComposing,
             Up.Delete(1, 0), Up.Action)
         for (u in all) assertEquals(u, Up.parse(u.encode()))
-        for (bad in listOf("", "d 1", "d -1 2", "d a b", "k 0", "k 9999", "z", "t", "f x", "x 1", "x -1 0", "rm -rf /"))
+        for (bad in listOf("", "d 1", "d -1 2", "d a b", "k 0", "k 9999", "w", "t", "f x", "x 1", "x -1 0", "rm -rf /"))
             assertNull(bad, Up.parse(bad))
     }
 
@@ -119,6 +119,8 @@ class ScreenWireTest {
     @Test fun phaseTwoCommandsRoundTripAndBadOnesAreRefused() {
         for (u in listOf(Up.Dark(true), Up.Dark(false), Up.Quality(720, 2_000_000), Up.Pattern("14789")))
             assertEquals(u, Up.parse(u.encode()))
+        assertEquals(Up.Ping, Up.parse(Up.Ping.encode()))
+        assertNull(Up.parse("z 1"))
         assertNull(Up.parse("p 2"))
         assertNull("too wide", Up.parse("q 9999 2000000"))
         assertNull("too few dots", Up.parse("g 123"))

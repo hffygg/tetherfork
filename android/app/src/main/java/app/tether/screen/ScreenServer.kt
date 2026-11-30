@@ -63,6 +63,7 @@ object ScreenServer {
         runCatching { record?.destroy() }
         // The display lit again whatever happened (a dark phone nobody controls would look dead).
         if (dark || darkBy != null) runCatching { displayPower(true) }
+        restoreSettings()
         // The keyboard used before the session, back (Tether's is only for the session).
         val ours = args.getOrNull(8).orEmpty(); val before = args.getOrNull(9).orEmpty()
         if (ours.isNotEmpty()) {
@@ -85,6 +86,9 @@ object ScreenServer {
         // Listening first: the client is told where to connect as soon as this port is open (the app checks it).
         val ss = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port)) }
         log("listening on port $port")
+        // A session left over from a crash put its settings back first; then 60 Hz for this one.
+        restoreSettings()
+        limitRefreshRate()
         // Then Tether's keyboard, for the session only (`ime` takes a few seconds on some phones).
         sh("ime", "enable", ourKeyboard); sh("ime", "set", ourKeyboard)
         log("keyboard: ${sh("settings", "get", "secure", "default_input_method").trim()}")
@@ -115,12 +119,17 @@ object ScreenServer {
         lan = s
         log("client connected and proved the key")
         s.tcpNoDelay = true
+        // A viewer that vanished (Wi-Fi gone, phone asleep) sends no pings: its session ends, nothing goes on running.
+        s.soTimeout = ScreenWire.SILENT_MS
         val rawOut = s.getOutputStream()
 
         out = DataOutputStream(BufferedOutputStream(rawOut, 64 * 1024))
         down = GcmFrames(keys.key, keys.ivDown)
         val up = GcmFrames(keys.key, keys.ivUp)
         Thread({ commands(raw, up) }, "screen-input").apply { isDaemon = true; start() }
+        Thread({
+            while (!s.isClosed) { Thread.sleep(ScreenWire.PING_MS); runCatching { send(byteArrayOf(Down.PING)) } }
+        }, "screen-ping").apply { isDaemon = true; start() }
         // While controlled, the phone stays awake (screenrecord stops on a sleeping display); a dark display stays dark.
         Thread({
             while (!s.isClosed) {
@@ -132,6 +141,36 @@ object ScreenServer {
     }
 
     private fun send(frame: ByteArray) = synchronized(this) { down.write(out, frame) }
+
+    private const val RESTORE = "/data/local/tmp/tether-screen-restore.sh"
+
+    /**
+     * The display at 60 Hz for the session: a 120 Hz phone otherwise has twice the frames to record and encode, which
+     * heats it (the picture is no smoother on the other phone over Wi-Fi). The settings changed are written to
+     * [RESTORE] first and put back at the end, or by the next session / the app's start after a crash.
+     */
+    private fun limitRefreshRate() {
+        val keys = listOf("system" to "peak_refresh_rate", "system" to "min_refresh_rate", "secure" to "refresh_rate_mode")
+        val now = keys.associateWith { (ns, k) -> sh("settings", "get", ns, k).trim() }
+        val restore = now.entries.joinToString("\n") { (key, v) ->
+            val (ns, k) = key
+            if (v.isEmpty() || v == "null") "settings delete $ns $k" else "settings put $ns $k $v"
+        }
+        runCatching { java.io.File(RESTORE).writeText(restore + "\n") }.onFailure { log("refresh rate: not changed ($it)"); return }
+        sh("settings", "put", "system", "peak_refresh_rate", "60.0")
+        if (now["system" to "min_refresh_rate"].let { it != null && it != "null" && it.isNotEmpty() }) sh("settings", "put", "system", "min_refresh_rate", "60.0")
+        // Samsung's own switch (0: standard 60 Hz).
+        if (now["secure" to "refresh_rate_mode"].let { it != null && it != "null" && it.isNotEmpty() }) sh("settings", "put", "secure", "refresh_rate_mode", "0")
+        log("refresh rate: 60 Hz for the session (was ${now.values.joinToString("/")})")
+    }
+
+    private fun restoreSettings() {
+        val f = java.io.File(RESTORE)
+        if (!f.exists()) return
+        sh("sh", RESTORE)
+        f.delete()
+        log("refresh rate: put back")
+    }
 
     private fun note(json: String) { runCatching { send(byteArrayOf(Down.NOTE) + json.toByteArray()) } }
 
@@ -313,6 +352,7 @@ object ScreenServer {
                         runCatching { record?.destroy() }
                     }
                     is Up.Pattern -> Thread({ pattern(c.dots) }, "screen-pattern").apply { isDaemon = true; start() }
+                    Up.Ping -> {}
                     // Typing goes to Tether's keyboard, which writes into the focused box.
                     else -> keyboard?.let { k -> runCatching { synchronized(k) { k.writeUTF(c.encode()); k.flush() } } }
                 }

@@ -13,6 +13,9 @@
   **quality** (Fast / Balanced / Sharp, changed live), a **screenshot** saved to Pictures/Tether, and **Unlock with a
   pattern**: drawn once on the main phone, then drawn on the SIM phone's lock screen for you. Each picture now shows as
   soon as the SIM phone's screen changes (it waited for the next change before).
+- Remote screen runs cooler: the SIM phone records at 60 Hz during a session (put back after), and a session whose
+  other phone vanished (left the Wi-Fi, fell asleep) ends within 20 s instead of keeping the SIM phone awake and
+  recording. Both apps look up their network addresses at most every 10 s instead of on every status update.
 - Android client: the Link tab's **Network** page has a **Refresh** button, and asks again by itself (every 10 s) after
   an answer like "helper did not answer", instead of keeping that answer until a switch is flipped.
 - Android client: **text notifications show a message-bubble icon** in the status bar and the notification shade

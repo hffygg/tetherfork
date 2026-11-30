@@ -232,7 +232,7 @@ class RemoteScreenActivity : Activity() {
         darkSent = false
         val a = o.optJSONArray("addrs")
         val phone = (0 until (a?.length() ?: 0)).map { ScreenModel.Net(a!!.optString(it), 32) }
-        val addrs = ScreenModel.order(phone, localNets())
+        val addrs = ScreenModel.order(phone, localNets(fresh = true))
         connection = ScreenConnection(addrs, o.optInt("port"), keys, video.holder.surface, object : ScreenConnection.Listener {
             override fun onSize(realW: Int, realH: Int, w: Int, h: Int) = main.post {
                 this@RemoteScreenActivity.realW = realW; this@RemoteScreenActivity.realH = realH; videoW = w; videoH = h

@@ -46,7 +46,16 @@ object ScreenSessions {
      * This phone's addresses a client on the same local network can reach: Wi-Fi, its hotspot, Ethernet, a VPN; never
      * the mobile network (carrier addresses are not reachable from a phone beside it).
      */
-    fun addrs(): List<Addr> = runCatching {
+    @Volatile private var addrsCache: Pair<Long, List<Addr>>? = null
+
+    /** [lookUpAddrs], at most every 10 s: the status (which carries them) goes out often. */
+    fun addrs(fresh: Boolean = false): List<Addr> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        addrsCache?.let { (at, a) -> if (!fresh && now - at < 10_000) return a }
+        return lookUpAddrs().also { addrsCache = now to it }
+    }
+
+    private fun lookUpAddrs(): List<Addr> = runCatching {
         NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && usable(it.name) }.flatMap { ni ->
             ni.interfaceAddresses.mapNotNull { ia ->
                 (ia.address as? Inet4Address)?.takeIf { !it.isLoopbackAddress && !it.isLinkLocalAddress }
@@ -67,7 +76,7 @@ object ScreenSessions {
     @Synchronized fun start(app: TetherApp, maxW: Int, bitRate: Int): JSONObject {
         LinkLog.add("remote screen: a client asks for it")
         if (!enabled(app)) return err(ScreenWire.Refused.OFF)
-        val addrs = addrs()
+        val addrs = addrs(fresh = true)
         if (addrs.isEmpty()) return err(ScreenWire.Refused.NO_NETWORK)
         if (!Adb.hasSecureSettings(app) || !(app.prefs.getBoolean("adb_paired", false) || app.prefs.getBoolean(Adb.PREF_LEGACY, false)))
             return err(ScreenWire.Refused.NO_ADB)
@@ -166,6 +175,9 @@ object ScreenSessions {
      */
     fun repairKeyboard(app: TetherApp) {
         if (running) return
+        // The display's refresh rate too, if a session ended without putting it back (no server running now).
+        if (enabled(app)) sh(app, "pgrep -f 'app[.]tether[.]screen[.]ScreenServer' >/dev/null || " +
+            "{ [ -f $RESTORE ] && sh $RESTORE; rm -f $RESTORE; }; echo done", 8, until = "done")
         val ours = "${app.packageName}/${RemoteKeyboard::class.java.name}"
         if (Settings.Secure.getString(app.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) != ours) return
         val before = app.prefs.getString(PREF_KEYBOARD_BEFORE, null)?.takeIf { SAFE.matches(it) }
@@ -173,6 +185,8 @@ object ScreenSessions {
     }
 
     private val SAFE = Regex("[A-Za-z0-9._/]{3,200}")
+    /** Written by the screen server: the display settings it changed for a session, to put back. */
+    private const val RESTORE = "/data/local/tmp/tether-screen-restore.sh"
 
     private fun err(code: String): JSONObject {
         LinkLog.add("remote screen: refused ($code)")
