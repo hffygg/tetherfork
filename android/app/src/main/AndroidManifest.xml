@@ -99,6 +99,20 @@
         <activity android:name=".ui.SettingsActivity" android:exported="false" />
         <activity android:name=".ui.HelpActivity" android:exported="false" />
 
+        <!-- The remote screen (docs/REMOTE-SCREEN.md): the keyboard used only while a client controls this phone, and
+             Stop in its notification. -->
+        <service
+            android:name=".screen.RemoteKeyboard"
+            android:exported="true"
+            android:label="@string/screen_keyboard_name"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/remote_keyboard" />
+        </service>
+        <receiver android:name=".screen.ScreenStopReceiver" android:exported="false" />
+
         <service
             android:name=".link.LinkService"
             android:exported="false"

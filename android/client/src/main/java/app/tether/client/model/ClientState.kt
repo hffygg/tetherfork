@@ -293,10 +293,15 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
     fun setDataSim(sub: Int) = netRequest("dataSub", JSONObject().put("what", "dataSub").put("on", true).put("sub", sub))
     fun setNetworkMode(slot: Int, mode: String) = netRequest("rat$slot", JSONObject().put("what", "rat").put("on", true).put("slot", slot).put("mode", mode))
     private var netAskedAt: Long? = null
+    /** The switches' values are known (an error answer carries none). */
+    val netKnown: Boolean get() = net?.has("data") == true
     var hasLiveStatus = false; private set
-    /** Asks for the switches' state (at most every 10 s: the Link screen asks on every redraw until it has one). */
-    fun refreshNet() {
-        if (!link.isConnected || netAskedAt?.let { fx.now() - it < 10_000 } == true) return
+    /**
+     * Asks for the switches' state (at most every 10 s: the Link screen asks on every redraw until it has one, and
+     * again while the last answer was an error). [now]: the Refresh button, asked at once.
+     */
+    fun refreshNet(now: Boolean = false) {
+        if (!link.isConnected || (!now && netAskedAt?.let { fx.now() - it < 10_000 } == true)) return
         netAskedAt = fx.now()
         link.send(T.NET_GET, JSONObject(), expectReply = true)
     }

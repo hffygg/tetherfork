@@ -27,6 +27,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -35,6 +36,10 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.PopupMenu
 import app.tether.client.R
+import app.tether.client.ext.screenExtension
+import app.tether.client.screen.ScreenModel
+import app.tether.client.screen.localNets
+import app.tether.core.screen.ScreenWire
 import app.tether.client.link.BleCentral
 import app.tether.client.link.LinkService
 import app.tether.client.model.ChatCategory
@@ -1250,6 +1255,52 @@ class MainActivity : Activity() {
         } else if (!on) (backFromLinkPage as? android.window.OnBackInvokedCallback)?.let { d.unregisterOnBackInvokedCallback(it); backFromLinkPage = null }
     }
 
+    /**
+     * The remote screen's card (docs/REMOTE-SCREEN.md): a small phone, whether the screen can be opened from here, and
+     * Open. The state comes from the Android phone's `status.ext` (x.tether.screen) and this phone's own networks.
+     */
+    private fun screenCard(connected: Boolean): View {
+        val ext = app.extensions.sessions(screenExtension)
+        val has = screenExtension.session(ext) != null
+        val state = ScreenModel.card(connected, has,
+            app.core.extStatus?.optJSONObject(ScreenWire.EXTENSION), localNets())
+        val (line, color) = when (state) {
+            ScreenModel.Card.NOT_CONNECTED -> R.string.screen_card_offline to R.color.muted
+            ScreenModel.Card.NEEDS_UPDATE -> R.string.screen_card_update to R.color.muted
+            ScreenModel.Card.OFF -> R.string.screen_card_off to R.color.warn
+            ScreenModel.Card.NO_NETWORK -> R.string.screen_card_no_network to R.color.warn
+            ScreenModel.Card.READY -> R.string.screen_ready to R.color.ok
+            ScreenModel.Card.MAYBE -> R.string.screen_maybe to R.color.muted
+        }
+        val usable = state != ScreenModel.Card.NOT_CONNECTED && state != ScreenModel.Card.NEEDS_UPDATE
+        val phone = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat(); setColor(col(R.color.background)); setStroke(dp(2), col(if (usable) R.color.accent else R.color.muted))
+            }
+            addView(ImageView(context).apply { setImageDrawable(icon(R.drawable.ic_screen, if (usable) R.color.accent else R.color.muted, 26)); scaleType = ImageView.ScaleType.CENTER },
+                FrameLayout.LayoutParams(-1, -1))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(14), 0, 0, 0)
+            addView(label(getString(R.string.screen_title), size = 17f, bold = true).apply { setPadding(0, 0, 0, 0) })
+            addView(label(getString(R.string.screen_card_sub), R.color.muted, 14f).apply { setPadding(0, dp(2), 0, 0) })
+            addView(label(getString(line), color, 14f).apply { setPadding(0, dp(2), 0, 0) })
+            addView(button(getString(R.string.screen_open)) { startActivity(Intent(this@MainActivity, RemoteScreenActivity::class.java)) }.apply {
+                isEnabled = usable; alpha = if (usable) 1f else 0.4f
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            })
+        }
+        return linkViews.card().apply {
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                addView(phone, LinearLayout.LayoutParams(dp(56), dp(104)))
+                addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            })
+        }
+    }
+
     private fun showLinkOverflow(anchor: View) {
         PopupMenu(this, anchor).apply {
             menu.add(0, R.string.link_log, 0, R.string.link_log)
@@ -1286,7 +1337,7 @@ class MainActivity : Activity() {
         val hostStatus = s.status
         val battery = hostStatus?.optInt("battery", -1)?.takeIf { connected && it in 0..100 }
             ?.let { getString(R.string.battery, it, if (hostStatus.optBoolean("charging")) getString(R.string.link_plugged) else "") }
-        if (connected && s.net == null && s.netPending == null) s.refreshNet()
+        if (connected && !s.netKnown && s.netPending == null) s.refreshNet()
         if (page != null) {
             linkViews.pageHeading(box, page.title) { closeLinkSection() }
             box.addView(when (page) {
@@ -1303,6 +1354,7 @@ class MainActivity : Activity() {
             app.link.roundTripMs?.takeIf { connected }?.let { getString(R.string.link_latency_ms, it) } ?: "—",
             transport ?: "—",
         ))
+        box.addView(screenCard(connected))
         box.addView(linkViews.card().apply {
             addView(linkViews.setting(R.drawable.ic_link_network, R.string.link_network,
                 transport?.let { getString(R.string.link_network_transport, it) } ?: status) { openLinkSection(LinkSection.NETWORK) })
@@ -1439,6 +1491,9 @@ class MainActivity : Activity() {
             }
             s.netPending?.let { sw.addView(label(getString(R.string.waiting_for_phone), R.color.muted, 13f)) }
             s.netError?.let { sw.addView(label(if (it == "no_answer") getString(R.string.err_no_answer) else it, R.color.warn, 13f)) }
+            if (s.netPending == null) sw.addView(button(getString(R.string.net_refresh), Look.TEXT, iconId = R.drawable.ic_refresh) {
+                s.refreshNet(now = true); render()
+            }.apply { (layoutParams as? LinearLayout.LayoutParams)?.gravity = Gravity.END })
 
         }
 

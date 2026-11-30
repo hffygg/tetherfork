@@ -96,8 +96,11 @@ class Adb private constructor(private val ctx: Context) : AbsAdbConnectionManage
         return how != null
     }
 
-    /** Runs a shell command and returns its output (stdout + stderr). */
-    @Synchronized fun shell(cmd: String): String {
+    /**
+     * Runs a shell command and returns its output (stdout + stderr). With [until], returns as soon as the output
+     * contains it, without waiting for the stream to close (adbd can keep it open after the command is done).
+     */
+    @Synchronized fun shell(cmd: String, until: String? = null): String {
         if (!ensureConnected()) throw IllegalStateException("adb not connected")
         // "shell,raw:" runs without a PTY, so a backgrounded helper is not hung up when the stream closes.
         openStream("shell,raw:$cmd").use { s ->
@@ -108,6 +111,7 @@ class Adb private constructor(private val ctx: Context) : AbsAdbConnectionManage
                 val n = try { input.read(buf) } catch (e: Exception) { -1 }
                 if (n < 0) break
                 out.append(String(buf, 0, n))
+                if (until != null && out.contains(until)) break
             }
             return out.toString()
         }
