@@ -61,15 +61,21 @@ class ScreenConnection(
         writer.shutdown()
     }
 
-    /** The first address that accepts within a short wait (the server opens its port a moment before it answers). */
+    /**
+     * The first address that accepts, tried in turn for up to [CONNECT_MS]: the phone answers once its server listens,
+     * and an address of another network fails with a timeout, a refused one at once.
+     */
     private fun connect(): Socket? {
-        for (round in 0 until 3) for (a in addrs) {
-            if (closed) return null
-            // The address outside apply: inside it, `port` would be the unconnected Socket's own (0).
-            val target = InetSocketAddress(a, port)
-            val s = runCatching { Socket().apply { connect(target, 2500); tcpNoDelay = true } }.getOrNull()
-            if (s != null) return s
-            if (round > 0) Thread.sleep(300)
+        val until = System.currentTimeMillis() + CONNECT_MS
+        while (!closed && System.currentTimeMillis() < until) {
+            for (a in addrs) {
+                if (closed) return null
+                // The address outside apply: inside it, `port` would be the unconnected Socket's own (0).
+                val target = InetSocketAddress(a, port)
+                val s = runCatching { Socket().apply { connect(target, 2500); tcpNoDelay = true } }.getOrNull()
+                if (s != null) return s
+            }
+            Thread.sleep(400)
         }
         return null
     }
@@ -128,6 +134,7 @@ class ScreenConnection(
 
     companion object {
         const val UNREACHABLE = "unreachable"
+        const val CONNECT_MS = 10_000L
 
         /** An offer's keys, or null when it is not one. */
         fun keysOf(o: JSONObject): ScreenKeys? = runCatching {

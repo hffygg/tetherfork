@@ -399,7 +399,9 @@ class RemoteScreenActivity : Activity() {
             setImageDrawable(icon(iconId, R.color.text, 20)); scaleType = ImageView.ScaleType.CENTER
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(col(R.color.background)) }
         }, LinearLayout.LayoutParams(dp(40), dp(40)))
-        addView(label(text, R.color.muted, 11f).apply { setPadding(0, dp(2), 0, 0); setSingleLine() })
+        addView(label(text, R.color.muted, 11f).apply {
+            setPadding(0, dp(2), 0, 0); setSingleLine(); gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
+        }, LinearLayout.LayoutParams(-1, -2))
         contentDescription = text; isClickable = true; isFocusable = true
         background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(col(R.color.text)).withAlpha(0x22), null, null)
         setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); onClick() }

@@ -73,15 +73,17 @@ object ScreenServer {
         val ourKeyboard = args[8]
         Runtime.getRuntime().addShutdownHook(Thread { cleanUp(args) })
 
-        // Tether's keyboard, for the session only.
+        // Listening first: the client is told where to connect as soon as this port is open (the app checks it).
+        val ss = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port)) }
+        log("listening on port $port")
+        // Then Tether's keyboard, for the session only (`ime` takes a few seconds on some phones).
         sh("ime", "enable", ourKeyboard); sh("ime", "set", ourKeyboard)
+        log("keyboard: ${sh("settings", "get", "secure", "default_input_method").trim()}")
         Thread({ keyboardLink(localPort, localToken) }, "screen-keyboard").apply { isDaemon = true; start() }
 
         // The first connection that proves the key; others are closed and the wait goes on (until ACCEPT_MS), so a
         // device on the same network cannot take the session away. Then the port is closed.
-        val (s, raw) = ServerSocket().use { ss ->
-            ss.reuseAddress = true
-            ss.bind(InetSocketAddress(port))
+        val (s, raw) = ss.use {
             val until = System.currentTimeMillis() + ACCEPT_MS
             var found: Pair<Socket, DataInputStream>? = null
             while (found == null) {
@@ -102,6 +104,7 @@ object ScreenServer {
             found!!
         }
         lan = s
+        log("client connected and proved the key")
         s.tcpNoDelay = true
         val rawOut = s.getOutputStream()
 
@@ -111,6 +114,7 @@ object ScreenServer {
         val (w, h) = screenSize()
         val (vw, vh) = ScreenGeometry.video(w, h, maxW)
         send(Down.size(w, h, vw, vh))
+        log("screen ${w}x$h, video ${vw}x$vh at $bitRate bit/s")
         Thread({ commands(raw, up) }, "screen-input").apply { isDaemon = true; start() }
         // While controlled, the phone stays awake (screenrecord stops on a dark display).
         Thread({ while (!s.isClosed) { Thread.sleep(15_000); if (!s.isClosed) key(KeyEvent.KEYCODE_WAKEUP, false) } }, "screen-awake")
@@ -130,9 +134,14 @@ object ScreenServer {
             if (unlimited) cmd += "--time-limit=0"
             cmd += "-"
             val p = ProcessBuilder(cmd).start().also { record = it }
+            // Its messages, read (a full pipe would stall it) and kept in the log.
+            Thread({ runCatching { p.errorStream.bufferedReader().forEachLine { l -> if (l.isNotBlank()) log("screenrecord: ${l.take(200)}") } } },
+                "screen-record-err").apply { isDaemon = true; start() }
+            log("screenrecord started (${if (unlimited) "no time limit" else "3-minute limit"})")
             var units = 0
-            NalSplitter { nal -> send(byteArrayOf(Down.VIDEO) + nal); units++ }.pump(p.inputStream)
+            NalSplitter { nal -> send(byteArrayOf(Down.VIDEO) + nal); if (units++ == 0) log("first video unit sent") }.pump(p.inputStream)
             p.destroy()
+            log("screenrecord stopped after $units units (exit ${runCatching { p.waitFor() }.getOrNull()})")
             if (units > 0) { empty = 0; continue }
             // No video at all: older screenrecord refuses --time-limit=0; then give up after a few tries.
             if (++empty == 2) unlimited = false
@@ -231,5 +240,8 @@ object ScreenServer {
         p.inputStream.bufferedReader().readText().also { p.waitFor() }
     }.getOrDefault("")
 
-    private fun log(s: String) = System.err.println("screen: $s")
+    private fun log(s: String) {
+        System.err.println("${java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())} $s")
+        System.err.flush()
+    }
 }

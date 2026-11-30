@@ -90,7 +90,7 @@ class ScreenConnectionTest {
         val ev = Events()
         val free = ServerSocket(0).use { it.localPort }
         ScreenConnection(listOf("127.0.0.1"), free, ScreenKeys.fresh(), Surface(android.graphics.SurfaceTexture(0)), ev).start()
-        assertTrue(ev.end.await(20, TimeUnit.SECONDS))
+        assertTrue(ev.end.await(30, TimeUnit.SECONDS))
         assertEquals(ScreenConnection.UNREACHABLE, ev.error)
     }
 }

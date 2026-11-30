@@ -90,9 +90,11 @@ object ScreenSessions {
             "(S=ScreenServer; setsid sh -c \"CLASSPATH=$apk exec app_process / app.tether.screen.\$S $args\" " +
             "</dev/null >/data/local/tmp/tether-screen.log 2>&1 &); sleep 0.5; echo launched"
         val r = runCatching { Adb.get(app).shell(cmd) }
-        if (r.getOrNull()?.contains("launched") != true) {
+        if (r.getOrNull()?.contains("launched") != true || !listening(port)) {
             local = null
             Log.w(TAG, "screen server not started: ${r.exceptionOrNull()?.message ?: r.getOrNull()}")
+            LinkLog.add("remote screen: the server did not start listening")
+            serverLog(app)
             return err(ScreenWire.Refused.FAILED)
         }
         running = true
@@ -102,10 +104,31 @@ object ScreenSessions {
             .put("ivd", ScreenWire.hex(keys.ivDown)).put("ivu", ScreenWire.hex(keys.ivUp))
     }
 
+    /**
+     * Whether the server listens on [port] within a few seconds: the client is told to connect only then (it starts as
+     * its own process, a second or two after the launch returns). The probe sends nothing, so the server just closes it.
+     */
+    private fun listening(port: Int, waitMs: Long = 8000): Boolean {
+        val until = System.currentTimeMillis() + waitMs
+        while (System.currentTimeMillis() < until) {
+            val ok = runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 500) } }.isSuccess
+            if (ok) return true
+            Thread.sleep(150)
+        }
+        return false
+    }
+
+    /** The server's own log (its last lines) into the link log, so a problem report shows what it did. */
+    private fun serverLog(app: TetherApp) {
+        val tail = runCatching { Adb.get(app).shell("tail -n 25 /data/local/tmp/tether-screen.log 2>/dev/null") }.getOrNull().orEmpty()
+        tail.lines().filter { it.isNotBlank() }.forEach { LinkLog.add("remote screen server: ${it.take(220)}") }
+    }
+
     /** Ends the session (the server also ends by itself when its connection closes). Blocks briefly. */
     @Synchronized fun stop(app: TetherApp) {
         if (!running && local == null) return
         running = false; local = null
+        serverLog(app)
         runCatching { Adb.get(app).shell("pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; echo stopped") }
         notify(app, false)
         LinkLog.add("remote screen: stopped")
