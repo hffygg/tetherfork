@@ -349,30 +349,44 @@ class TetherInCallService : InCallService() {
         showCallUi()
     }
 
+    /** The call notification last posted is on the loud channel (a ringing call's pop-up). */
+    private var postedLoud = false
+
     private fun showCallUi() {
         val nm = getSystemService(NotificationManager::class.java)
-        val info = CallScreen.main(CallRegistry.list()) ?: run { nm.cancel(NOTIF_CALL); return }
+        val info = CallScreen.main(CallRegistry.list()) ?: run { nm.cancel(NOTIF_CALL); postedLoud = false; return }
         val open = PendingIntent.getActivity(this, 1, Intent(this, CallActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         // The pop-up: the same screen, marked as opened by itself so it closes again once the call is bridged and the
         // owner chose not to see it. The ongoing call notification (with its buttons) stays either way.
         val popup = PendingIntent.getActivity(this, 5, Intent(this, CallActivity::class.java).putExtra("auto", true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        // Only a ringing call pops the screen up (and wakes the phone for it). A call placed from a client, or one
+        // already answered, is posted on the quiet channel, where Android never launches a full-screen intent: it
+        // keeps the intent all the same, since Android 12+ shows a call notification (and Samsung its green call chip
+        // in the status bar) only with one. Re-posting a live full-screen intent with every call update woke the
+        // phone in the bag and brought the call screen back over Home.
+        val ringing = info.state == "ringing"
         val showScreen = runCatching { (application as TetherApp).hub.showsCallScreen() }.getOrDefault(true)
-        val callStyle = CallNotice.usesCallStyle(Build.VERSION.SDK_INT, fullScreen = showScreen)
+        val fullScreen = if (ringing) popup.takeIf { showScreen } else popup
+        val quiet = !ringing || CallRegistry.callScreenSeen
+        val callStyle = CallNotice.usesCallStyle(Build.VERSION.SDK_INT, fullScreen = fullScreen != null)
+        // From the ringing pop-up to the quiet channel (answered): the loud one goes first, else it may keep popping up.
+        if (quiet && postedLoud) nm.cancel(NOTIF_CALL)
+        postedLoud = !quiet
         try {
-            nm.notify(NOTIF_CALL, callNotification(info, open, popup.takeIf { showScreen }, callStyle))
+            nm.notify(NOTIF_CALL, callNotification(info, open, fullScreen, callStyle, quiet))
         } catch (e: RuntimeException) {
             // Never let the notification end the app: its Bluetooth link and the call's audio go with it (issue #43).
             Log.w(CallRegistry.TAG, "call notification refused: ${e.message}")
-            if (callStyle) runCatching { nm.notify(NOTIF_CALL, callNotification(info, open, popup.takeIf { showScreen }, false)) }
+            if (callStyle) runCatching { nm.notify(NOTIF_CALL, callNotification(info, open, fullScreen, false, quiet)) }
         }
     }
 
-    private fun callNotification(info: CallInfo, open: PendingIntent, popup: PendingIntent?, callStyle: Boolean): Notification {
+    private fun callNotification(info: CallInfo, open: PendingIntent, popup: PendingIntent?, callStyle: Boolean, quiet: Boolean): Notification {
         val who = info.name ?: info.num.ifEmpty { getString(R.string.unknown_caller) }
         // A pop-up (and the full-screen screen when locked) until the call screen has been shown; then quiet.
-        val b = Notification.Builder(this, if (CallRegistry.callScreenSeen) TetherApp.CH_CALLS_QUIET else TetherApp.CH_CALLS)
+        val b = Notification.Builder(this, if (quiet) TetherApp.CH_CALLS_QUIET else TetherApp.CH_CALLS)
             .setSmallIcon(R.drawable.ic_tether)
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_CALL)

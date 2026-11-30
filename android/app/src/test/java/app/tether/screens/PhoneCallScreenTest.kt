@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.telecom.Call
 import android.telecom.CallAudioState
 import app.tether.R
+import app.tether.TetherApp
 import app.tether.link.Hub
 import app.tether.screens.PhoneFixture.ADA
 import app.tether.screens.PhoneFixture.BOB
@@ -155,11 +156,38 @@ class PhoneCallScreenTest {
         assertNotNull(n)
         assertEquals(Notification.CATEGORY_CALL, n!!.category)
         assertNotNull("rings over the lock screen", n.fullScreenIntent)
+        assertEquals("a ringing call pops up", TetherApp.CH_CALLS, n.channelId)
         val c = CallRegistry.list().single()
         PhoneFixture.remove(PhoneFixture.service.calls.single())
         assertNull("no call: no notification", notification())
         assertTrue(CallRegistry.list().isEmpty())
         assertEquals("ringing", c.state)
+    }
+
+    @Test fun aCallPlacedFromAClientNeverPopsUpOrWakesThisPhone() {
+        PhoneFixture.bridged(true)
+        try {
+            call(BOB, Call.STATE_DIALING, out = true)
+            // On the quiet channel, where Android never launches its full-screen intent (kept: Android 12+ shows a call
+            // notification, and Samsung its green call chip, only with one).
+            assertEquals("quiet: never pops up", TetherApp.CH_CALLS_QUIET, notification()?.channelId)
+            assertNotNull("call style kept", notification()?.fullScreenIntent)
+            call(BOB, Call.STATE_ACTIVE, out = true, since = System.currentTimeMillis())
+            assertEquals(TetherApp.CH_CALLS_QUIET, notification()?.channelId)
+            // Opened by a tap: it neither turns the screen on nor stays over the lock screen while the client has the call.
+            val a = open()
+            assertFalse("turns the screen on", shadowOf(a).turnScreenOn)
+            assertFalse("over the lock screen", shadowOf(a).showWhenLocked)
+        } finally { PhoneFixture.bridged(false) }
+    }
+
+    @Test fun aRingingPopUpWakesTheScreenOnceOnly() {
+        call(ADA, Call.STATE_RINGING, name = "Ada Test")
+        val c = PhoneFixture.open(CallActivity::class.java) { putExtra("auto", true) }
+        val a = c.get()
+        assertTrue("over the lock screen while ringing", shadowOf(a).showWhenLocked)
+        // Shown: the power button can turn the screen off again.
+        assertFalse(shadowOf(a).turnScreenOn)
     }
 
     /** Issue #43: Android refused the call notification with an exception, which ended the app and its link. */

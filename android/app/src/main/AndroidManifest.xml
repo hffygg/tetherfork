@@ -92,9 +92,7 @@
             android:name=".ui.CallActivity"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:launchMode="singleInstance"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true" />
+            android:launchMode="singleInstance" />
 
         <!-- The screens below Home: pairing, settings, help and diagnostics. -->
         <activity android:name=".ui.PairActivity" android:exported="false" />
