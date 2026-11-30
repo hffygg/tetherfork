@@ -10,6 +10,7 @@ import app.tether.helper.CallAudio
 import app.tether.helper.LocalMutes
 import app.tether.helper.MicPath
 import app.tether.link.Hub
+import app.tether.screen.ScreenSessions
 import app.tether.telecom.CallRegistry
 import app.tether.update.UpdateUi
 
@@ -24,6 +25,15 @@ class SettingsActivity : Screen() {
         row(calls, R.drawable.ic_ui_call, Tone.NEUTRAL, getString(R.string.ui_call_screen), getString(R.string.ui_call_screen_sub),
             end = toggle(app.prefs.getBoolean(Hub.PREF_CALL_SCREEN, true), getString(R.string.ui_call_screen)) { on ->
                 app.prefs.edit().putBoolean(Hub.PREF_CALL_SCREEN, on).apply()
+            })
+
+        // The remote screen (x.tether.screen, docs/REMOTE-SCREEN.md): off unless the owner turns it on.
+        val screen = card()
+        row(screen, R.drawable.ic_ui_smartphone, Tone.NEUTRAL, getString(R.string.screen_setting), getString(R.string.screen_setting_sub),
+            end = toggle(app.prefs.getBoolean(ScreenSessions.PREF_ON, false), getString(R.string.screen_setting)) { on ->
+                app.prefs.edit().putBoolean(ScreenSessions.PREF_ON, on).apply()
+                if (!on) Thread { ScreenSessions.stop(app) }.start()
+                Thread { app.hub.pushStatus() }.start()
             })
 
         // Updates from GitHub Releases (#19): only when asked, or once a day if turned on.

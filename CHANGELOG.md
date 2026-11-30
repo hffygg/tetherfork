@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Remote screen** (Android client and SIM phone): see and control the SIM phone from the main phone, in the Link
+  tab. Its screen live, touch, Back / Home / Recents / volume / Power, full screen, **Unlock** (wakes it, swipes up and
+  types the PIN or password; it can be remembered, encrypted), and typing with the main phone's own keyboard in any
+  language. It works over a local network the two phones share (the same Wi-Fi, either one's hotspot, or a VPN), on its
+  own encrypted connection; Tether's link only carries the request and a one-time key, as the extension
+  `x.tether.screen`. Off until turned on in the SIM phone's Settings, which shows a notification with Stop while it is
+  viewed. See [docs/REMOTE-SCREEN.md](docs/REMOTE-SCREEN.md).
+
 - SIM phone app: on Samsung phones with Samsung's own chips (Exynos), **Muted** now uses Android's microphone mute
   instead of Samsung's switch, which **Kept out of the call** uses. On a Galaxy S23 FE (One UI 8.5) Samsung's switch
   was accepted but left the microphone in the call: the other side heard a faint late copy of the caller's voice ("like

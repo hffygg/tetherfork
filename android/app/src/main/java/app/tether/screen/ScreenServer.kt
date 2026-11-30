@@ -1,0 +1,235 @@
+package app.tether.screen
+
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import app.tether.core.screen.Down
+import app.tether.core.screen.GcmFrames
+import app.tether.core.screen.NalSplitter
+import app.tether.core.screen.ScreenAuth
+import app.tether.core.screen.ScreenGeometry
+import app.tether.core.screen.ScreenKeys
+import app.tether.core.screen.ScreenWire
+import app.tether.core.screen.Up
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+
+/**
+ * The remote screen's server on the Android phone (docs/REMOTE-SCREEN.md): its own short-lived process, started as the
+ * shell user through Tether's debugging connection when a client opens the remote screen, and gone when it closes.
+ * Not the call-audio helper: nothing here can stop call audio, and the link (calls, texts) does not pass through it.
+ *
+ * It accepts one connection on the local network (proof of the session key, then sealed frames: [ScreenWire]), sends
+ * the screen as H.264 from Android's own `screenrecord`, and injects the client's touches and keys into the input
+ * system. For typing, Tether's [RemoteKeyboard] is the phone's keyboard during the session (the one used before is put
+ * back at the end): it connects to this process on 127.0.0.1 with a one-time token, reports the focused text box, and
+ * types what the client sends, in any language.
+ *
+ * Arguments: `port keyHex ivDownHex ivUpHex maxWidth bitRate localPort localTokenHex keyboardComponent previousKeyboard`.
+ */
+object ScreenServer {
+    private const val ACCEPT_MS = 20_000
+    @Volatile private var record: Process? = null
+    @Volatile private var lan: Socket? = null
+    @Volatile private var keyboard: DataOutputStream? = null
+    private lateinit var down: GcmFrames
+    private lateinit var out: DataOutputStream
+
+    @JvmStatic fun main(args: Array<String>) {
+        try { run(args) } catch (t: Throwable) { log("ended: $t") }
+        cleanUp(args)
+        System.exit(0)
+    }
+
+    private var restored = false
+
+    private fun cleanUp(args: Array<String>) {
+        if (restored) return
+        restored = true
+        runCatching { record?.destroy() }
+        // The keyboard used before the session, back (Tether's is only for the session).
+        val ours = args.getOrNull(8).orEmpty(); val before = args.getOrNull(9).orEmpty()
+        if (ours.isNotEmpty()) {
+            if (before.isNotEmpty() && before != "null" && before != ours) sh("ime", "set", before) else sh("ime", "reset")
+            sh("ime", "disable", ours)
+        }
+    }
+
+    private fun run(args: Array<String>) {
+        require(args.size >= 10) { "arguments" }
+        val port = args[0].toInt()
+        val keys = ScreenKeys(ScreenWire.unhex(args[1]), ScreenWire.unhex(args[2]), ScreenWire.unhex(args[3]))
+        val maxW = args[4].toInt().coerceIn(360, 2160)
+        val bitRate = args[5].toInt().coerceIn(500_000, 20_000_000)
+        val localPort = args[6].toInt()
+        val localToken = args[7]
+        val ourKeyboard = args[8]
+        Runtime.getRuntime().addShutdownHook(Thread { cleanUp(args) })
+
+        // Tether's keyboard, for the session only.
+        sh("ime", "enable", ourKeyboard); sh("ime", "set", ourKeyboard)
+        Thread({ keyboardLink(localPort, localToken) }, "screen-keyboard").apply { isDaemon = true; start() }
+
+        // The first connection that proves the key; others are closed and the wait goes on (until ACCEPT_MS), so a
+        // device on the same network cannot take the session away. Then the port is closed.
+        val (s, raw) = ServerSocket().use { ss ->
+            ss.reuseAddress = true
+            ss.bind(InetSocketAddress(port))
+            val until = System.currentTimeMillis() + ACCEPT_MS
+            var found: Pair<Socket, DataInputStream>? = null
+            while (found == null) {
+                val left = (until - System.currentTimeMillis()).toInt()
+                check(left > 0) { "no client" }
+                ss.soTimeout = left
+                val c = ss.accept()
+                found = runCatching {
+                    val inp = DataInputStream(BufferedInputStream(c.getInputStream()))
+                    val challenge = ScreenWire.random(ScreenAuth.CHALLENGE)
+                    c.getOutputStream().apply { write(challenge); flush() }
+                    val proof = ByteArray(ScreenAuth.PROOF)
+                    c.soTimeout = 5000; inp.readFully(proof); c.soTimeout = 0
+                    if (ScreenAuth.check(keys.key, challenge, proof)) c to inp else null
+                }.getOrNull()
+                if (found == null) { log("a connection without the key: closed"); runCatching { c.close() } }
+            }
+            found!!
+        }
+        lan = s
+        s.tcpNoDelay = true
+        val rawOut = s.getOutputStream()
+
+        out = DataOutputStream(BufferedOutputStream(rawOut, 64 * 1024))
+        down = GcmFrames(keys.key, keys.ivDown)
+        val up = GcmFrames(keys.key, keys.ivUp)
+        val (w, h) = screenSize()
+        val (vw, vh) = ScreenGeometry.video(w, h, maxW)
+        send(Down.size(w, h, vw, vh))
+        Thread({ commands(raw, up) }, "screen-input").apply { isDaemon = true; start() }
+        // While controlled, the phone stays awake (screenrecord stops on a dark display).
+        Thread({ while (!s.isClosed) { Thread.sleep(15_000); if (!s.isClosed) key(KeyEvent.KEYCODE_WAKEUP, false) } }, "screen-awake")
+            .apply { isDaemon = true; start() }
+        video(s, vw, vh, bitRate)
+    }
+
+    private fun send(frame: ByteArray) = synchronized(this) { down.write(out, frame) }
+
+    /** screenrecord's H.264, one NAL unit per frame; restarted when it stops (3 minutes at most on older Android). */
+    private fun video(s: Socket, vw: Int, vh: Int, bitRate: Int) {
+        var unlimited = true
+        var empty = 0
+        while (!s.isClosed) {
+            key(KeyEvent.KEYCODE_WAKEUP, false)
+            val cmd = mutableListOf("screenrecord", "--output-format=h264", "--size", "${vw}x$vh", "--bit-rate", "$bitRate")
+            if (unlimited) cmd += "--time-limit=0"
+            cmd += "-"
+            val p = ProcessBuilder(cmd).start().also { record = it }
+            var units = 0
+            NalSplitter { nal -> send(byteArrayOf(Down.VIDEO) + nal); units++ }.pump(p.inputStream)
+            p.destroy()
+            if (units > 0) { empty = 0; continue }
+            // No video at all: older screenrecord refuses --time-limit=0; then give up after a few tries.
+            if (++empty == 2) unlimited = false
+            check(empty <= 4) { "screenrecord gave no video" }
+            Thread.sleep(300)
+        }
+    }
+
+    /** The client's commands, until the connection ends (which ends the session). */
+    private fun commands(inp: DataInputStream, up: GcmFrames) {
+        var downAt = 0L
+        try {
+            while (true) {
+                when (val c = Up.parse(String(up.read(inp), Charsets.UTF_8)) ?: continue) {
+                    is Up.Touch -> {
+                        val now = SystemClock.uptimeMillis()
+                        if (c.action == 'd') downAt = now
+                        val action = when (c.action) { 'd' -> MotionEvent.ACTION_DOWN; 'm' -> MotionEvent.ACTION_MOVE; else -> MotionEvent.ACTION_UP }
+                        val e = MotionEvent.obtain(downAt, now, action, c.x.toFloat(), c.y.toFloat(), 0)
+                        e.source = InputDevice.SOURCE_TOUCHSCREEN
+                        inject(e); e.recycle()
+                    }
+                    is Up.Key -> key(c.code, c.long)
+                    // Typing goes to Tether's keyboard, which writes into the focused box.
+                    else -> keyboard?.let { k -> runCatching { synchronized(k) { k.writeUTF(c.encode()); k.flush() } } }
+                }
+            }
+        } catch (t: Throwable) {
+            log("connection ended: ${t.javaClass.simpleName}")
+        } finally {
+            runCatching { lan?.close() }
+            runCatching { record?.destroy() }
+        }
+    }
+
+    /**
+     * Tether's keyboard on 127.0.0.1: it proves the token, then sends "F {json}" when a text box gets focus and "B" when
+     * it loses it (passed on to the client), and receives the typing commands. A new connection replaces the old one.
+     */
+    private fun keyboardLink(port: Int, token: String) {
+        val ss = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"))
+        while (true) {
+            val c = runCatching { ss.accept() }.getOrNull() ?: return
+            Thread({
+                try {
+                    val inp = DataInputStream(c.getInputStream())
+                    val o = DataOutputStream(c.getOutputStream())
+                    if (inp.readUTF() != token) { c.close(); return@Thread }
+                    keyboard = o
+                    while (true) {
+                        val m = inp.readUTF()
+                        val f = when {
+                            m.startsWith("F ") -> byteArrayOf(Down.FOCUS) + m.substring(2).toByteArray()
+                            m == "B" -> byteArrayOf(Down.BLUR)
+                            else -> null
+                        }
+                        if (f != null && ::out.isInitialized) runCatching { send(f) }
+                    }
+                } catch (_: Throwable) {
+                } finally { runCatching { c.close() } }
+            }, "screen-keyboard-conn").apply { isDaemon = true; start() }
+        }
+    }
+
+    private fun key(code: Int, long: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        inject(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD))
+        if (long) {
+            Thread.sleep(700)
+            inject(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, 1, 0, -1, 0, KeyEvent.FLAG_LONG_PRESS, InputDevice.SOURCE_KEYBOARD))
+        }
+        inject(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD))
+    }
+
+    /** InputManagerGlobal (Android 14+) or InputManager's injectInputEvent, asynchronous. */
+    private val injector: (android.view.InputEvent) -> Unit by lazy {
+        val (target, cls) = runCatching {
+            val c = Class.forName("android.hardware.input.InputManagerGlobal"); c.getMethod("getInstance").invoke(null) to c
+        }.getOrElse {
+            val c = Class.forName("android.hardware.input.InputManager"); c.getMethod("getInstance").invoke(null) to c
+        }
+        val m = cls.getMethod("injectInputEvent", android.view.InputEvent::class.java, Int::class.javaPrimitiveType)
+        val f: (android.view.InputEvent) -> Unit = { e -> m.invoke(target, e, 0) }
+        f
+    }
+
+    private fun inject(e: android.view.InputEvent) { runCatching { injector(e) }.onFailure { log("inject: ${it.message}") } }
+
+    private fun screenSize(): Pair<Int, Int> {
+        val m = Regex("(?:Override|Physical) size: (\\d+)x(\\d+)").findAll(sh("wm", "size")).lastOrNull() ?: return 1080 to 2340
+        return m.groupValues[1].toInt() to m.groupValues[2].toInt()
+    }
+
+    private fun sh(vararg cmd: String): String = runCatching {
+        val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().readText().also { p.waitFor() }
+    }.getOrDefault("")
+
+    private fun log(s: String) = System.err.println("screen: $s")
+}

@@ -333,6 +333,10 @@
       {"file": "android/client/src/test/java/app/tether/client/screens/EveryScreenOpensTest.kt", "tests": ["english", "persian", "turkish"]},
       {"file": "android/client/src/test/java/app/tether/client/screens/OtherScreensTest.kt", "tests": ["aNewFolderNeedsANameAndIsSaved"]}
     ],
+    "client:app.tether.client.ui.RemoteScreenActivity": [
+      {"file": "android/client/src/test/java/app/tether/client/screens/RemoteScreenScreenTest.kt", "tests": ["theViewerSaysWhyItShowsNothingAndOffersFullScreen", "theLinkTabHasTheCardAndItWaitsForTheLink"]},
+      {"file": "android/client/src/test/java/app/tether/client/RemoteScreenTest.kt", "tests": ["aStartIsAnsweredWithTheOfferAndStopReachesThePhone", "aPhoneThatHasItOffSaysSo", "aPhoneWithoutItIsNeverAsked"]}
+    ],
     "client:app.tether.client.ui.StarredActivity": [
       {"file": "android/client/src/test/java/app/tether/client/screens/EveryScreenOpensTest.kt", "tests": ["english", "persian", "turkish"]},
       {"file": "android/client/src/test/java/app/tether/client/screens/OtherScreensTest.kt", "tests": ["starredTextsAreListedPerChat"]}

@@ -1,0 +1,137 @@
+package app.tether.client.screen
+
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.view.Surface
+import app.tether.core.screen.Down
+import app.tether.core.screen.GcmFrames
+import app.tether.core.screen.NalSplitter
+import app.tether.core.screen.ScreenAuth
+import app.tether.core.screen.ScreenKeys
+import app.tether.core.screen.ScreenWire
+import app.tether.core.screen.Up
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.Executors
+
+/**
+ * The remote screen's connection on the Android client (docs/REMOTE-SCREEN.md): connects to the Android phone's
+ * screen server on the local network (the first of its addresses that answers), proves the one-time key, decodes the
+ * screen with the hardware decoder straight onto [surface], and sends touches, keys and typing back. Callbacks run on
+ * this connection's thread; the screen posts them to its own.
+ */
+class ScreenConnection(
+    private val addrs: List<String>,
+    private val port: Int,
+    private val keys: ScreenKeys,
+    private val surface: Surface,
+    private val listener: Listener,
+) {
+    interface Listener {
+        /** The phone's screen [realW]×[realH], the video [w]×[h]. */
+        fun onSize(realW: Int, realH: Int, w: Int, h: Int)
+        /** A text box on the phone got focus: its EditorInfo inputType and imeOptions. */
+        fun onFocus(type: Int, action: Int)
+        fun onBlur()
+        /** The connection ended: null when closed here, [UNREACHABLE] when no address answered, else the reason. */
+        fun onEnd(error: String?)
+    }
+
+    private val writer = Executors.newSingleThreadExecutor { Thread(it, "screen-send").apply { isDaemon = true } }
+    @Volatile private var socket: Socket? = null
+    @Volatile private var out: DataOutputStream? = null
+    @Volatile private var up: GcmFrames? = null
+    @Volatile private var closed = false
+
+    fun start() = Thread({ run() }, "screen-connection").apply { isDaemon = true; start() }
+
+    fun send(u: Up) {
+        if (closed) return
+        writer.execute { runCatching { val o = out ?: return@runCatching; up?.write(o, u.encode().toByteArray()) } }
+    }
+
+    fun close() {
+        closed = true
+        runCatching { socket?.close() }
+        writer.shutdown()
+    }
+
+    /** The first address that accepts within a short wait (the server opens its port a moment before it answers). */
+    private fun connect(): Socket? {
+        for (round in 0 until 3) for (a in addrs) {
+            if (closed) return null
+            // The address outside apply: inside it, `port` would be the unconnected Socket's own (0).
+            val target = InetSocketAddress(a, port)
+            val s = runCatching { Socket().apply { connect(target, 2500); tcpNoDelay = true } }.getOrNull()
+            if (s != null) return s
+            if (round > 0) Thread.sleep(300)
+        }
+        return null
+    }
+
+    private fun run() {
+        var codec: MediaCodec? = null
+        try {
+            val s = connect() ?: run { if (!closed) listener.onEnd(UNREACHABLE); return }
+            socket = s
+            val inp = DataInputStream(BufferedInputStream(s.getInputStream(), 64 * 1024))
+            val raw = s.getOutputStream()
+            val challenge = ByteArray(ScreenAuth.CHALLENGE).also { inp.readFully(it) }
+            raw.write(ScreenAuth.proof(keys.key, challenge)); raw.flush()
+            out = DataOutputStream(BufferedOutputStream(raw))
+            up = GcmFrames(keys.key, keys.ivUp)
+            val down = GcmFrames(keys.key, keys.ivDown)
+            val info = MediaCodec.BufferInfo()
+            while (!closed) {
+                val f = down.read(inp)
+                when (f.firstOrNull()) {
+                    Down.SIZE -> {
+                        val (rw, rh, w, h) = Down.readSize(f).toList()
+                        listener.onSize(rw, rh, w, h)
+                        runCatching { codec?.stop(); codec?.release() }
+                        codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                            configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                            }, surface, null, 0)
+                            start()
+                        }
+                    }
+                    Down.VIDEO -> codec?.let { c ->
+                        val nal = f.copyOfRange(1, f.size)
+                        val type = NalSplitter.type(nal)
+                        val flags = if (type == 7 || type == 8) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
+                        val i = c.dequeueInputBuffer(50_000)
+                        if (i >= 0) {
+                            c.getInputBuffer(i)!!.apply { clear(); put(nal) }
+                            c.queueInputBuffer(i, 0, nal.size, System.nanoTime() / 1000, flags)
+                        }
+                        // Every decoded picture at once: the lowest delay.
+                        while (true) { val o = c.dequeueOutputBuffer(info, 0); if (o >= 0) c.releaseOutputBuffer(o, true) else break }
+                    }
+                    Down.FOCUS -> runCatching { JSONObject(String(f, 1, f.size - 1)) }.getOrNull()?.let { listener.onFocus(it.optInt("type"), it.optInt("action")) }
+                    Down.BLUR -> listener.onBlur()
+                }
+            }
+            listener.onEnd(null)
+        } catch (t: Throwable) {
+            listener.onEnd(if (closed) null else t.message ?: t.javaClass.simpleName)
+        } finally {
+            runCatching { codec?.stop() }; runCatching { codec?.release() }
+            runCatching { socket?.close() }
+        }
+    }
+
+    companion object {
+        const val UNREACHABLE = "unreachable"
+
+        /** An offer's keys, or null when it is not one. */
+        fun keysOf(o: JSONObject): ScreenKeys? = runCatching {
+            ScreenKeys(ScreenWire.unhex(o.getString("key")), ScreenWire.unhex(o.getString("ivd")), ScreenWire.unhex(o.getString("ivu")))
+        }.getOrNull()
+    }
+}

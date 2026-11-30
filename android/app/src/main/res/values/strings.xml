@@ -323,4 +323,12 @@
     <string name="ui_main_phone_sub">Call from this phone when no client is near</string>
     <string name="take_here">Take the call here</string>
     <string name="channel_calls_quiet">Call in progress (quiet)</string>
+    <string name="screen_setting">Remote screen</string>
+    <string name="screen_setting_sub">Let your main phone see and control this phone\'s screen over the local network (the same Wi-Fi, a hotspot or a VPN). Off unless you turn it on.</string>
+    <string name="channel_screen">Remote screen</string>
+    <string name="screen_viewing_title">Your main phone is viewing this phone</string>
+    <string name="screen_viewing_text">Remote screen is on. Tap Stop to end it.</string>
+    <string name="screen_stop">Stop</string>
+    <string name="screen_keyboard_name">Tether remote keyboard</string>
+    <string name="screen_keyboard_line">Typing from your main phone</string>
 </resources>
