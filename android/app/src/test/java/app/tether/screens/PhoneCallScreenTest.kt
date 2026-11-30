@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.telecom.Call
 import android.telecom.CallAudioState
 import app.tether.R
+import app.tether.TetherApp
 import app.tether.link.Hub
 import app.tether.screens.PhoneFixture.ADA
 import app.tether.screens.PhoneFixture.BOB
@@ -155,6 +156,7 @@ class PhoneCallScreenTest {
         assertNotNull(n)
         assertEquals(Notification.CATEGORY_CALL, n!!.category)
         assertNotNull("rings over the lock screen", n.fullScreenIntent)
+        assertEquals("a ringing call pops up", TetherApp.CH_CALLS, n.channelId)
         val c = CallRegistry.list().single()
         PhoneFixture.remove(PhoneFixture.service.calls.single())
         assertNull("no call: no notification", notification())
@@ -166,9 +168,12 @@ class PhoneCallScreenTest {
         PhoneFixture.bridged(true)
         try {
             call(BOB, Call.STATE_DIALING, out = true)
-            assertNull("no full-screen pop-up for a call that is not ringing", notification()?.fullScreenIntent)
+            // On the quiet channel, where Android never launches its full-screen intent (kept: Android 12+ shows a call
+            // notification, and Samsung its green call chip, only with one).
+            assertEquals("quiet: never pops up", TetherApp.CH_CALLS_QUIET, notification()?.channelId)
+            assertNotNull("call style kept", notification()?.fullScreenIntent)
             call(BOB, Call.STATE_ACTIVE, out = true, since = System.currentTimeMillis())
-            assertNull(notification()?.fullScreenIntent)
+            assertEquals(TetherApp.CH_CALLS_QUIET, notification()?.channelId)
             // Opened by a tap: it neither turns the screen on nor stays over the lock screen while the client has the call.
             val a = open()
             assertFalse("turns the screen on", shadowOf(a).turnScreenOn)

@@ -10,7 +10,7 @@
 - SIM phone app: **the call screen no longer wakes the phone by itself.** Only a ringing call pops up (and turns the
   screen on, once); a call placed from the main phone, or one already answered, stays in the notification. The power
   button and Home now leave the call screen like any other app, and a call whose audio is on the main phone is no
-  longer shown over the lock screen.
+  longer shown over the lock screen. Calls keep their own call notification (and Samsung's green call chip in the status bar).
 - SIM phone app: **the call screen has this fork's round icon buttons again**, with what the original project's call
   screen added: call waiting (Hold & answer / End & answer), swap, the SIM choice, the digits typed on the keypad and
   the screen going dark at the ear. A call on the main phone shows Take the call here, Speaker and End.
