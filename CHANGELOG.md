@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- SIM phone app: **the call screen no longer wakes the phone by itself.** Only a ringing call pops up (and turns the
+  screen on, once); a call placed from the main phone, or one already answered, stays in the notification. The power
+  button and Home now leave the call screen like any other app, and a call whose audio is on the main phone is no
+  longer shown over the lock screen.
+- SIM phone app: **back to this fork's own screens.** The main screen is one page again (Link, This phone, Setup, Call
+  audio, Help) and the call screen has its round icon buttons. Kept from the original project's screens: each SIM's
+  network and signal and the battery (This phone), the keypad and recent calls, the full-screen-notification step
+  (Android 14), a "You're all set" note when a device pairs, the clearer microphone choices (Kept out of the call /
+  Muted / Left on), "No Wi-Fi? Use TCP debugging", the language (the phone's, English, Persian or Turkish), links to
+  this fork on GitHub, and on the call screen call waiting, swap, the SIM choice and the screen going dark at the ear.
+
 ## 1.4.3 — 2026-11-29
 
 - Android client: **Contacts tab redesign.** Contacts are grouped under alphabet headings (A–Z, Persian letters in

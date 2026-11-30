@@ -152,7 +152,7 @@ On a second Android phone: open Tether Client and scan the same QR code ([ANDROI
 
 1. Ask someone to call one of your SIM numbers: the iPhone rings with its own call screen. Answer there.
 2. Place a call from the Keypad tab and choose the SIM.
-3. On the Android phone, **Run the self-test** in Help and diagnostics during a call shows which audio paths
+3. On the Android phone, **Run the self-test** in the Call audio card during a call shows which audio paths
    work on that phone.
 
 ## 7. Bluetooth tethering and internet
@@ -172,9 +172,9 @@ slower than the hotspot. **Share VPN** lets the iPhone use the Android phone's V
 | SideStore cannot refresh | Turn on its VPN app, be on Wi-Fi or mobile data, refresh again; if Apple's servers are blocked where you are, use a VPN |
 | The iPhone does not link | Both apps open, Bluetooth on, phones close; Link log on both sides; [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-iphone-does-not-link) |
 | No call audio on the iPhone | Audio helper "Running"? Android 11+? Run the self-test; [No call audio](TROUBLESHOOTING.md#no-call-audio) |
-| **The other side cannot hear me** | iPhone: Settings › Privacy & Security › Microphone › Cellular on; not muted. Android app › Settings › "This phone's microphone in calls": try **Left on**; [details](TROUBLESHOOTING.md#the-other-side-cannot-hear-me) |
+| **The other side cannot hear me** | iPhone: Settings › Privacy & Security › Microphone › Cellular on; not muted. Android app › Call audio › "This phone's microphone during bridged calls": try **Left on**; [details](TROUBLESHOOTING.md#the-other-side-cannot-hear-me) |
 | Audio helper stopped after a restart | Connect the Android phone to Wi-Fi once (Wireless debugging needs it at start) |
 
-When reporting a problem, attach a problem report from each app (Tether › Help and diagnostics › Send a problem report on the Android
+When reporting a problem, attach a problem report from each app (Tether › Help › Send a problem report on the Android
 phone, Link › Send a problem report on the iPhone), or the phone models, Android and iOS versions and the Link logs of both sides
 ([what to include](TROUBLESHOOTING.md#what-to-include-in-a-report)).

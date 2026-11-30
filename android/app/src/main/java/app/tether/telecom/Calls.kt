@@ -358,7 +358,10 @@ class TetherInCallService : InCallService() {
         // owner chose not to see it. The ongoing call notification (with its buttons) stays either way.
         val popup = PendingIntent.getActivity(this, 5, Intent(this, CallActivity::class.java).putExtra("auto", true)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
-        val showScreen = runCatching { (application as TetherApp).hub.showsCallScreen() }.getOrDefault(true)
+        // Only a ringing call pops the screen up (and wakes the phone for it). A call placed from a client, or one
+        // already answered, stays in the notification: re-posting a full-screen intent with every call update woke
+        // the phone in the bag and brought the call screen back over Home.
+        val showScreen = info.state == "ringing" && runCatching { (application as TetherApp).hub.showsCallScreen() }.getOrDefault(true)
         val callStyle = CallNotice.usesCallStyle(Build.VERSION.SDK_INT, fullScreen = showScreen)
         try {
             nm.notify(NOTIF_CALL, callNotification(info, open, popup.takeIf { showScreen }, callStyle))

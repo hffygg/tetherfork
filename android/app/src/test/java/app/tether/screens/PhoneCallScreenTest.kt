@@ -162,6 +162,29 @@ class PhoneCallScreenTest {
         assertEquals("ringing", c.state)
     }
 
+    @Test fun aCallPlacedFromAClientNeverPopsUpOrWakesThisPhone() {
+        PhoneFixture.bridged(true)
+        try {
+            call(BOB, Call.STATE_DIALING, out = true)
+            assertNull("no full-screen pop-up for a call that is not ringing", notification()?.fullScreenIntent)
+            call(BOB, Call.STATE_ACTIVE, out = true, since = System.currentTimeMillis())
+            assertNull(notification()?.fullScreenIntent)
+            // Opened by a tap: it neither turns the screen on nor stays over the lock screen while the client has the call.
+            val a = open()
+            assertFalse("turns the screen on", shadowOf(a).turnScreenOn)
+            assertFalse("over the lock screen", shadowOf(a).showWhenLocked)
+        } finally { PhoneFixture.bridged(false) }
+    }
+
+    @Test fun aRingingPopUpWakesTheScreenOnceOnly() {
+        call(ADA, Call.STATE_RINGING, name = "Ada Test")
+        val c = PhoneFixture.open(CallActivity::class.java) { putExtra("auto", true) }
+        val a = c.get()
+        assertTrue("over the lock screen while ringing", shadowOf(a).showWhenLocked)
+        // Shown: the power button can turn the screen off again.
+        assertFalse(shadowOf(a).turnScreenOn)
+    }
+
     /** Issue #43: Android refused the call notification with an exception, which ended the app and its link. */
     @Test @org.robolectric.annotation.Config(shadows = [RefusingCallStyle::class])
     fun aRefusedCallNotificationNeverEndsTheApp() {
