@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.5.0 — 2026-12-03
+
 - **Remote screen** (Android client and SIM phone): see and control the SIM phone from the main phone, in the Link
   tab. Its screen live, touch, Back / Home / Recents / volume / Power, full screen, **Unlock** (wakes it, swipes up and
   types the PIN or password; it can be remembered, encrypted), and typing with the main phone's own keyboard in any
