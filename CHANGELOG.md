@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.5.1 — 2026-12-03
+
 - **Merged the original project's 1.3.3** (its Android parts; see "Original project 1.3.3" below). On the SIM phone: a
   dead Bluetooth L2CAP listener is reopened until it works, GATT pieces are capped at 512 bytes (a longer one crashed
   the app), and a phone with no way to put the client's voice into a call tells the client not to
