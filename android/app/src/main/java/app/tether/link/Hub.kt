@@ -440,7 +440,10 @@ class Hub(private val app: TetherApp) : ConnectionListener {
                         val key = UssdRoute.key(sub)
                         val refused = app.prefs.getInt(key, 0)
                         val adb = app.prefs.getBoolean("adb_paired", false)
-                        if (UssdRoute.dial(refused, adb) && ussdDialer.available()) ussdDialer.dial(code, sub)
+                        val dial = UssdRoute.dial(refused, adb)
+                        val dialer = dial && ussdDialer.available()
+                        if (dial) LinkLog.add(if (dialer) "carrier code: dialed on this SIM" else "carrier code: adb not connected, sent through Android's USSD API")
+                        if (dialer) ussdDialer.dial(code, sub)
                         else ussd.send(code, sub).also { res ->
                             val n = UssdRoute.after(refused, res)
                             if (n != refused) app.prefs.edit().putInt(key, n).apply()
