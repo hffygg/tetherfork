@@ -159,7 +159,8 @@ object Down {
  * a long press; typing into the focused text box: `t text` insert, `c text` composing text, `f` finish composing,
  * `x before after` delete around the cursor, `a` the box's action (Go, Send, Done…); `p 1` / `p 0` the phone's display
  * dark / lit (the picture goes on), `q width bitrate` the picture's quality, `g dots` unlock with a pattern (the dots 1-9,
- * row by row from the top left), `r n` how many video frames have arrived so far (sent about ten times a second, so
+ * row by row from the top left), `w text` unlock with a password: typed as key presses and Enter, not through a keyboard
+ * app (a Samsung lock screen takes no other keyboard than its own, so text sent to Tether's went nowhere), `r n` how many video frames have arrived so far (sent about ten times a second, so
  * the phone knows how far the picture shown trails its screen, also what still waits in the network).
  */
 sealed class Up {
@@ -174,6 +175,8 @@ sealed class Up {
     data class Dark(val on: Boolean) : Up()
     data class Quality(val maxW: Int, val bitRate: Int) : Up()
     data class Pattern(val dots: String) : Up()
+    /** A lock screen's password, typed as key presses then Enter (see the class comment). */
+    data class Password(val text: String) : Up()
     /** How many [Down.VIDEO] frames the client has received in this session. */
     data class Got(val units: Long) : Up()
     /** Nothing: sent every [ScreenWire.PING_MS] so the phone can tell an idle viewer from one that is gone. */
@@ -190,6 +193,7 @@ sealed class Up {
         is Dark -> "p ${if (on) 1 else 0}"
         is Quality -> "q $maxW $bitRate"
         is Pattern -> "g $dots"
+        is Password -> "w $text"
         is Got -> "r $units"
         Ping -> "z"
     }
@@ -215,6 +219,7 @@ sealed class Up {
                 'p' -> when (a) { "1" -> Dark(true); "0" -> Dark(false); else -> null }
                 'q' -> ints(2)?.let { (w, r) -> if (w in 360..2160 && r in 500_000..20_000_000) Quality(w, r) else null }
                 'g' -> Pattern(a).takeIf { ScreenGeometry.validPattern(a) }
+                'w' -> if (a.length in 1..256 && '\n' !in a) Password(a) else null
                 'z' -> Ping.takeIf { s.length == 1 }
                 'r' -> a.toLongOrNull()?.takeIf { it >= 0 }?.let(::Got)
                 else -> null

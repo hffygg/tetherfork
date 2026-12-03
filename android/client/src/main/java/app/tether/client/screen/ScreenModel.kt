@@ -54,7 +54,7 @@ object ScreenModel {
 
     /**
      * Unlocking blind (the lock screen is hidden from capture): wake it, swipe up from low on the screen, then the PIN as
-     * digit keys and Enter, or a password as text into its box (Tether's keyboard types it) and the box's action.
+     * digit keys and Enter, or a password typed by the phone as key presses and Enter.
      * Each step with the pause after it, in ms.
      */
     /** The picture's quality: how wide (pixels, at most the phone's own) and how many bits a second. */
@@ -100,8 +100,8 @@ object ScreenModel {
             for (d in secret) steps += Up.Key(KeyEvent.KEYCODE_0 + (d - '0'), false) to 60L
             steps += Up.Key(KeyEvent.KEYCODE_ENTER, false) to 0L
         } else {
-            steps += Up.Text(secret) to 150L
-            steps += Up.Action to 0L
+            // Typed as key presses by the phone, with Enter (a Samsung lock screen takes no other keyboard).
+            steps += Up.Password(secret) to 0L
         }
         return steps
     }

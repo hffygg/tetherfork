@@ -23,6 +23,11 @@
   hotspot still does not let the main phone's connection in, the SIM phone's server now also connects out to the main
   phone (dial-back), and either one that answers first is used. When neither does, the journal says why. Both apps
   need updating for the dial-back.
+- Remote screen said **"Connected, but no picture arrived"** in the middle of a working session, about 10 s after the
+  picture changed size (the quality changed, or the SIM phone turned): only the session's very first picture was
+  counted, so the next size's picture never ended the wait. And the main phone's own connection to the SIM phone
+  always failed (the Android client lacked the "view network connections" permission, granted without a prompt),
+  leaving only the SIM phone's dial-back to connect; both ways are tried again.
 - Remote screen **lag** on a slow link (another phone's hotspot): the Android phone keeps only about 0.2 s of video
   waiting to be sent (it used to queue seconds of it), and lowers the bit rate by itself (down to 1 Mbit/s) when the
   network cannot carry it. The Android client keeps its Wi-Fi out of power saving while the remote screen is open.
@@ -44,6 +49,10 @@
   a few hundred ms. The buffer now holds about a second, and the main phone reports about ten times a second how many
   frames arrived, so the Android phone still knows how far the picture trails (also what waits in the network) and
   starts afresh only past 1 s. An older main phone that does not report gets the small buffer and the old rule.
+- Remote screen **Unlock with a password** did nothing: the screen woke and the swipe showed the password box, but
+  the password went to Tether's keyboard, which a Samsung lock screen does not use, and the phone went dark again. The
+  Android phone now types it as key presses (as a hardware keyboard would) and presses Enter. PINs already worked this
+  way. Both apps need updating.
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the

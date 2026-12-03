@@ -36,6 +36,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Link › Check for updates (#19) only: the latest release and SHA256SUMS from GitHub. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Which network reaches the Android phone (remote screen over a hotspot with no internet); no prompt. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Link › Check for updates (#19): handing a verified update to Android's installer; the user confirms it. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

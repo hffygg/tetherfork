@@ -267,7 +267,7 @@ class RemoteScreenActivity : Activity() {
             override fun onConnected(addr: String) = main.post { app.journal.add("remote screen: connected ($addr)") }.let { }
             override fun onPicture() = main.post {
                 main.removeCallbacks(noPicture)
-                app.journal.add("remote screen: first picture")
+                app.journal.add("remote screen: picture ${videoW}x$videoH")
             }.let { }
             override fun onFocus(type: Int, action: Int) = main.post { showKeyboard(type, action) }.let { }
             override fun onBlur() = main.post { hideKeyboard() }.let { }

@@ -23,7 +23,8 @@ beside the picture hides or shows them.
   any language, swipe typing, emoji). What you type goes into that box. During a session the Android phone uses Tether's
   keyboard for this; the one it used before is put back when the session ends.
 - **Unlock:** the lock screen is hidden from screen capture by Android, so it shows black: Unlock wakes the phone,
-  swipes up and types the PIN or password. For a **pattern**, draw it once on the client's grid: the Android phone
+  swipes up and types the PIN or password (as key presses, like a hardware keyboard: a Samsung lock screen takes no
+  other keyboard than its own). For a **pattern**, draw it once on the client's grid: the Android phone
   finds the pattern grid on its lock screen (its layout, which accessibility sees though the picture is black) and drags
   through the dots there. **Remember on this phone** keeps the PIN, password or pattern encrypted with a key in the
   client's Android Keystore; Unlock is then one tap (hold it, or ⋮ › Unlock PIN or pattern, to change or forget it).

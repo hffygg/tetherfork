@@ -67,7 +67,7 @@ class ScreenWireTest {
     @Test fun commandsRoundTripAndBadOnesAreDropped() {
         val all = listOf(Up.Touch('d', 10, 20), Up.Touch('m', 11, 21), Up.Touch('u', 12, 22), Up.Key(4, false), Up.Key(26, true),
             Up.Text("سلام دوست من"), Up.Text("two\nlines"), Up.Text(" "), Up.Composing("سل"), Up.Composing(""), Up.FinishComposing,
-            Up.Delete(1, 0), Up.Action)
+            Up.Delete(1, 0), Up.Action, Up.Password("pass word"), Up.Password(" Ab1!"))
         for (u in all) assertEquals(u, Up.parse(u.encode()))
         for (bad in listOf("", "d 1", "d -1 2", "d a b", "k 0", "k 9999", "w", "t", "f x", "x 1", "x -1 0", "rm -rf /"))
             assertNull(bad, Up.parse(bad))

@@ -33,13 +33,17 @@ private val MOBILE = listOf("rmnet", "ccmni", "r_rmnet", "v4-", "clat", "dummy",
  * hotspot with its mobile data off): the phone on the hotspot could not be reached. No match: left as it is.
  */
 fun bindToLocalNetwork(context: android.content.Context, socket: java.net.Socket, ip: String) {
-    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
-    val target = ScreenModel.Net(ip, 32)
-    @Suppress("DEPRECATION") val networks = cm.allNetworks
-    val net = networks.firstOrNull { n ->
-        cm.getLinkProperties(n)?.linkAddresses.orEmpty().any { la ->
-            (la.address as? Inet4Address)?.hostAddress?.let { ScreenModel.sameNetwork(ScreenModel.Net(it, la.prefixLength), target) } == true
-        }
-    } ?: return
-    runCatching { net.bindSocket(socket) }
+    // Any failure here (a missing permission, a network that just went away) leaves the socket unbound, as before:
+    // the connection is still tried, on whichever network Android picks.
+    runCatching {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val target = ScreenModel.Net(ip, 32)
+        @Suppress("DEPRECATION") val networks = cm.allNetworks
+        val net = networks.firstOrNull { n ->
+            cm.getLinkProperties(n)?.linkAddresses.orEmpty().any { la ->
+                (la.address as? Inet4Address)?.hostAddress?.let { ScreenModel.sameNetwork(ScreenModel.Net(it, la.prefixLength), target) } == true
+            }
+        } ?: return
+        net.bindSocket(socket)
+    }
 }
