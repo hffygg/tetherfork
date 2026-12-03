@@ -170,6 +170,7 @@ slower than the hotspot. **Share VPN** lets the iPhone use the Android phone's V
 | The iPhone app does not open any more | The 7-day signature ran out: refresh in SideStore / AltStore / Sideloadly |
 | "Unable to verify app" / "Untrusted developer" | Settings › General › VPN & Device Management › Trust; Developer Mode on |
 | SideStore cannot refresh | Turn on its VPN app, be on Wi-Fi or mobile data, refresh again; if Apple's servers are blocked where you are, use a VPN |
+| SideStore sign-in: "403 Forbidden" / "Unparseable format" | Apple refused the sign-in from your network (some countries, e.g. Iran). iOS runs one VPN at a time and SideStore needs its own, so give the iPhone internet through a VPN another way: share it from a computer or a router that has the VPN. With AltStore, a VPN on the computer running AltServer is enough |
 | The iPhone does not link | Both apps open, Bluetooth on, phones close; Link log on both sides; [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-iphone-does-not-link) |
 | No call audio on the iPhone | Audio helper "Running"? Android 11+? Run the self-test; [No call audio](TROUBLESHOOTING.md#no-call-audio) |
 | **The other side cannot hear me** | iPhone: Settings › Privacy & Security › Microphone › Cellular on; not muted. Android app › Settings › "This phone's microphone in calls": try **Left on**; [details](TROUBLESHOOTING.md#the-other-side-cannot-hear-me) |

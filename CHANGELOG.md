@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Merged the original project's 1.3.3** (its Android parts; see "Original project 1.3.3" below). On the SIM phone: a
+  dead Bluetooth L2CAP listener is reopened until it works, GATT pieces are capped at 512 bytes (a longer one crashed
+  the app), dialed carrier codes are faster and keep the screen on while a menu waits for your reply (**1 minute** in
+  this fork, 2 in the original), and a phone with no way to put the client's voice into a call tells the client not to
+  send its microphone (phones whose inject method opens, like the A54, are unchanged). On the main phone: Tether's
+  calls appear in Android's call log (11+), and a **Read all** button in Messages.
+
 ## 1.5.0 — 2026-12-03
 
 - **Remote screen** (Android client and SIM phone): see and control the SIM phone from the main phone, in the Link
@@ -309,12 +316,77 @@ in the original project's 1.2.5, below, plus these changes:
     The call banner and the error banner show a ripple when tapped.
   - Link: the data SIM is a row of choices with the chosen one filled; the quieter actions use quieter styles.
 
-## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.2)
+## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.3)
 
 The sections below are the original project's releases since 1.2.5, merged into this fork (its iPhone parts do not
 apply here). Where both changed the same thing, this fork keeps its own version: one silent call does not stop call
 audio for good (two in a row do), and the four client fixes listed above (call sounds while dialing, smoother gaps,
 Sent / Delivered, the full-screen notification warning) sit on top of the original project's client.
+
+## Original project 1.3.3 — 2026-12-01
+
+### Calls like a SIM's
+
+- Calls through Tether are listed in the iPhone Phone app's Recents by default, as a SIM's calls are (the switch in
+  Link › Numbers in other apps turns it off; an "off" set earlier is kept). Tether Client's calls go into the Android
+  phone's call log too (Android 11+).
+- **Copy contacts to this iPhone** (Link › Numbers in other apps, off by default): the Android phone's contacts go into
+  a "Tether" group in the iPhone's Contacts and stay up to date, so the Phone app's Recents, Siri and caller ID show
+  names as with the SIM in the iPhone. Numbers already in your own contacts are left out; only copies Tether made are
+  ever changed, and switching it off deletes exactly those. iPhone only (Tether Client reads the Android phone's
+  contacts in its own Contacts tab).
+
+### Carrier codes (USSD)
+
+- The iPhone's **Keypad** sends a carrier code such as `*100#` as a carrier code on the chosen SIM: dialed as a call,
+  it ran on the Android phone's own screen and no answer reached the iPhone. Codes from the Keypad and Link › Phone
+  tools open a conversation sheet with the carrier's answers and, while the carrier's menu is open, a field for your
+  choice (`ussd.reply`) and Cancel (`ussd.cancel`); the iPhone had no way to answer a menu (Tether Client already had).
+- Dialed carrier codes (for carriers that refuse Android's background USSD) are faster and keep their menu: an answer
+  shown with its OK / Send button is taken at the first screen read (it waited for a second, ~3 s more each time),
+  the check for leftover dialogs before dialing reads the window list (0.1 s) instead of the screen (~3 s), and the
+  Android phone's screen stays on (dimmed, at most 2 minutes) while a menu waits for your reply: on a locked Samsung
+  the screen went off 10 s after the menu showed and Android cancelled the menu with it.
+
+### Messages
+
+- Long conversations no longer open on a blank screen: the iPhone draws the newest 150 messages (estimated row heights
+  of a lazy list put the bottom far past the real end when bubbles differ a lot in height), and **Show earlier
+  messages** at the top adds 150 more.
+- **Read All in plain sight**: while texts are unread, the iPhone's Messages list starts with "N unread · Read All",
+  and Tether Client has a **Read all** button beside the search field (it had none). Both ask first; then every
+  conversation is read here, on the Android phone and on the other devices (it was only in the iPhone's Edit menu).
+
+### Call audio
+
+- On phones where Tether cannot put the client's voice into the call (no inject method opens, e.g. Galaxy A22 / A14:
+  the phone's own microphone carries the call), the Android phone now tells the iPhone and Tether Client not to send
+  their microphone (`audio.uplink`, protocol §5). They used to send it anyway and the phone dropped it: half the
+  Bluetooth traffic of a call for nothing, and with Bluetooth tethering on the link stalled for seconds (#64).
+
+### Link stability
+
+- The Android phone app crashed when a GATT notification was longer than 512 bytes (the iPhone had negotiated an MTU
+  above 515 after a reconnect): GATT pieces are now at most 512 bytes in the phone app and Tether Client, and a
+  notification Android refuses closes that link instead of the app (seen on the owner's A54, 2026-11-30, mid-call).
+- After opening L2CAP failed, the iPhone stayed on the GATT fallback for the whole session (50 minutes that night,
+  and a call over it broke twice with `authFailed`). It now tries L2CAP again after 1, 2 and 5 minutes, never during
+  a call (`TetherLink.setCallsUp`). Tether Client keeps its GATT fallback until the next connection (not ported yet:
+  never run on a real second phone).
+
+### Android phone
+
+- The Bluetooth L2CAP listener is reopened until it works after it died (1, 2, 5, 10, 30 s, then every minute); it
+  used to try once and stay closed until the service restarted. Meanwhile clients link over GATT at once (#61).
+- Conscrypt 2.10.0 (TLS of the wireless-debugging connection that starts the audio helper; #60).
+
+### Docs
+
+- Install guide (English, Persian): SideStore's "403 Forbidden" / "Unparseable format" at sign-in and what to do (#63).
+
+### Examples
+
+- The Kotlin example builds with Gradle 9.9.3 (#60).
 
 ## Original project 1.3.2 — 2026-11-29
 

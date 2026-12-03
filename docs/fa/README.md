@@ -233,6 +233,7 @@ Contacts در تنظیمات آیفون اضافه شده باشد.
 | برنامهٔ آیفون دیگر باز نمی‌شود | امضای ۷ روزه تمام شده: در SideStore / AltStore / Sideloadly دوباره Refresh کنید |
 | «Untrusted developer» یا «Unable to verify app» | Settings › General › VPN & Device Management › Trust؛ و Developer Mode روشن باشد |
 | SideStore نمی‌تواند Refresh کند | VPN مخصوص SideStore را روشن کنید، به اینترنت وصل باشید و دوباره امتحان کنید؛ اگر سرورهای اپل در دسترس نیستند از VPN استفاده کنید |
+| ورود به SideStore: «403 Forbidden» یا «Unparseable format» | اپل ورود را از شبکهٔ شما رد کرده است (در بعضی کشورها، مثل ایران). iOS هر بار فقط یک VPN را روشن نگه می‌دارد و SideStore VPN خودش را لازم دارد؛ پس اینترنت با VPN را از راه دیگری به آیفون بدهید: از کامپیوتر یا روتری که VPN دارد share کنید. با AltStore، VPN روی کامپیوتری که AltServer روی آن است کافی است |
 | آیفون وصل نمی‌شود | هر دو برنامه باز، بلوتوث روشن، گوشی‌ها نزدیک؛ Link log هر دو طرف؛ [TROUBLESHOOTING.md](../TROUBLESHOOTING.md#the-iphone-does-not-link) |
 | صدای تماس روی آیفون نمی‌آید | آیا Audio helper «Running» است؟ اندروید ۱۱ یا بالاتر است؟ self-test را اجرا کنید؛ [No call audio](../TROUBLESHOOTING.md#no-call-audio) |
 | **طرف مقابل صدای من را نمی‌شنود** | روی آیفون: Settings › Privacy & Security › Microphone › Cellular روشن باشد و تماس Mute نباشد. روی اندروید: تنظیمات › «میکروفون این گوشی در تماس» را روی **روشن بماند** امتحان کنید؛ گزارش مشکل هر دو گوشی را بفرستید؛ [جزئیات](../TROUBLESHOOTING.md#the-other-side-cannot-hear-me) |

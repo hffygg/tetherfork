@@ -39,7 +39,8 @@ phone is not connected it says so and **Show in Keypad** (or Cancel) leaves the 
 | Route | What you do once | Account |
 | --- | --- | --- |
 | Default calling app (iOS 18.2 or later): every phone number you tap opens Tether | Settings › Apps › Default Apps › Calling › choose Tether (shown under its display name) | Paid developer program only (`com.apple.developer.calling-app`); with a free account the app is not offered there |
-| The Phone app's Recents: tap a Tether call there to call back through the Android phone | Link tab › Numbers in other apps › **Show calls in the Phone app** | Any |
+| The Phone app's Recents: Tether's calls are listed there as a SIM's calls are; tap one to call back through the Android phone | On by default; Link tab › Numbers in other apps › **Show calls in the Phone app** turns it off | Any |
+| Names in the Phone app, Siri and caller ID: the Android phone's contacts copied into a "Tether" group in the iPhone's Contacts and kept up to date (numbers already in your own contacts are left out; switching it off deletes exactly those copies) | Link tab › Numbers in other apps › **Copy contacts to this iPhone** (off by default; asks for Contacts access) | Any |
 | Shortcuts / Siri: "Call with Tether" | Nothing (the App Shortcut is built in). Siri asks for the number. In a shortcut, pass a number or any text containing one, e.g. *Receive text from Share Sheet → Call a Number*, to call a number selected in any app via Share | Any |
 | URL scheme: `tether://dial?number=%2B15550100` (also `tether:call?number=…`, `tether://dial/<number>`) | Use it from Shortcuts (Open URL) or a link; iOS asks "Open in …?" first | Any |
 
@@ -59,6 +60,9 @@ there is no way to put Tether in the button list of the Contacts app or to make 
   read. Deleting removes it from the Android phone too.
 - **Edit** (iPhone): *Select Messages* picks several conversations (or all) to mark them read or delete them;
   *Read All* marks every conversation read (missed calls keep their badge); *Unread* shows only unread ones.
+- **Read All in one tap**: while texts are unread, the top of the Messages list shows how many with a **Read All**
+  button (iPhone), and Tether Client shows a **Read all** icon beside the search field. Both ask first, then mark every
+  conversation read here, on the Android phone and on your other devices.
 - **Touch and hold** a message (iPhone): *Select Text* chooses and copies part of it, *Forward* puts it into a new
   text, and *Select* picks several to delete, copy or forward together (deleting removes them from the Android phone
   too).
@@ -88,8 +92,11 @@ there is no way to put Tether in the button list of the Contacts app or to make 
 
 Link tab › **Phone tools** (shown when the Android phone's Tether supports it):
 
-- **Carrier codes**: type a code such as a balance check (`*123#`), pick the SIM and tap Send; the carrier's answer shows
-  below (30 s limit). Only `*` / `#` codes are accepted. Carrier codes may cost money.
+- **Carrier codes**: type a code such as a balance check (`*123#`) here or on the **Keypad** (the call button sends it
+  as a carrier code, not a call), pick the SIM and send. The exchange opens as a conversation: your code, the
+  carrier's answer and, when the carrier shows a menu (`1. Balance 2. Packages…`), a field for your choice; **Cancel**
+  closes the menu, **Done** closes the sheet (and an open menu with it). 30 s per answer. Only `*` / `#` codes are
+  accepted. Carrier codes may cost money.
 - **Find phone**: rings the Android phone loudly (alarm volume at maximum, restored afterwards) for up to 30 seconds. It
   stops when you switch it off, tap Stop in its notification or unlock it.
 - **Ringer**: Ring, Vibrate or Silent. Silent needs Do Not Disturb access for Tether on the Android phone (Settings ›
