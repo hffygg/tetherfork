@@ -72,6 +72,41 @@ class ScreenConnection(
         writer.shutdown()
     }
 
+    /** The decoder's figures, for the journal at the end: whether the picture fell behind here, not on the network. */
+    class Stats {
+        @Volatile var inp = 0L; @Volatile var out = 0L; @Volatile var maxBehind = 0L
+        @Volatile var waitNs = 0L; @Volatile var dropped = 0
+        override fun toString() = "decoder: $inp units in, $out pictures out, at most ${maxBehind} behind, " +
+            "waited ${waitNs / 1_000_000} ms for its input, $dropped dropped"
+    }
+    val stats = Stats()
+
+    /**
+     * The hardware decoder, set for the least delay: low latency, real-time priority, its clocks at the top (a decoder
+     * told nothing of the frame rate may run slowly and queue the pictures), and Snapdragon's own switches (it
+     * otherwise holds up to 12 pictures back). A decoder that refuses those gets the plain format.
+     */
+    private fun decoder(w: Int, h: Int): MediaCodec {
+        fun format(fast: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
+            if (fast) {
+                setInteger(MediaFormat.KEY_FRAME_RATE, 60)
+                setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            }
+            setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+            setInteger("vendor.qti-ext-dec-picture-order.enable", 1)
+        }
+        for (fast in listOf(true, false)) {
+            val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            try { c.configure(format(fast), surface, null, 0); c.start(); return c } catch (t: Throwable) {
+                runCatching { c.release() }
+                if (!fast) throw t
+            }
+        }
+        error("no decoder")
+    }
+
     /** Why the last attempt to an address failed, for the journal when none worked. */
     @Volatile var lastError: String? = null; private set
 
@@ -135,16 +170,7 @@ class ScreenConnection(
                         val (rw, rh, w, h) = Down.readSize(f).toList()
                         listener.onSize(rw, rh, w, h)
                         runCatching { codec?.stop(); codec?.release() }
-                        val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                            configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-                                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-                                setInteger(MediaFormat.KEY_PRIORITY, 0)
-                                // Snapdragon's decoder otherwise holds up to 12 pictures back; other decoders ignore these.
-                                setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
-                                setInteger("vendor.qti-ext-dec-picture-order.enable", 1)
-                            }, surface, null, 0)
-                            start()
-                        }
+                        val c = decoder(w, h)
                         codec = c
                         // Each decoded picture shown the moment it is ready, not when the next one arrives.
                         Thread({
@@ -154,6 +180,7 @@ class ScreenConnection(
                                     val o = c.dequeueOutputBuffer(info, 20_000)
                                     if (o >= 0) {
                                         c.releaseOutputBuffer(o, true)
+                                        stats.out++
                                         if (!pictured) { pictured = true; listener.onPicture() }
                                     }
                                 }
@@ -164,11 +191,16 @@ class ScreenConnection(
                         val nal = f.copyOfRange(1, f.size)
                         val type = NalSplitter.type(nal)
                         val flags = if (type == 7 || type == 8) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
-                        val i = c.dequeueInputBuffer(50_000)
+                        // Waited for rather than dropped: a dropped unit spoils every picture until the next key frame.
+                        val t0 = System.nanoTime()
+                        var i = -1
+                        while (!closed && i < 0 && System.nanoTime() - t0 < INPUT_WAIT_NS) i = c.dequeueInputBuffer(20_000)
+                        stats.waitNs += System.nanoTime() - t0
                         if (i >= 0) {
                             c.getInputBuffer(i)!!.apply { clear(); put(nal) }
                             c.queueInputBuffer(i, 0, nal.size, System.nanoTime() / 1000, flags)
-                        }
+                            if (flags == 0) { stats.inp++; stats.maxBehind = maxOf(stats.maxBehind, stats.inp - stats.out) }
+                        } else stats.dropped++
                     }
                     Down.FOCUS -> runCatching { JSONObject(String(f, 1, f.size - 1)) }.getOrNull()?.let { listener.onFocus(it.optInt("type"), it.optInt("action")) }
                     Down.BLUR -> listener.onBlur()
@@ -187,6 +219,7 @@ class ScreenConnection(
     companion object {
         const val UNREACHABLE = "unreachable"
         const val CONNECT_MS = 10_000L
+        private const val INPUT_WAIT_NS = 1_000_000_000L
 
         /** An offer's keys, or null when it is not one. */
         fun keysOf(o: JSONObject): ScreenKeys? = runCatching {

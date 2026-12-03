@@ -154,9 +154,10 @@ object ScreenServer {
         lan = s
         log("client connected and proved the key")
         s.tcpNoDelay = true
-        // A small send buffer (about 0.2 s of video): on a slow link (a busy hotspot) the video waits here, not in
-        // seconds of queued frames; screenrecord then drops frames instead of the picture falling behind.
-        runCatching { s.sendBufferSize = (bitRate / 8 / 5).coerceIn(32 * 1024, 256 * 1024) }
+        // A bounded send buffer (about a quarter second of video, at least 64 KB so one key frame fits): on a slow link
+        // (a busy hotspot) the video waits here, not in seconds of queued frames; screenrecord then drops frames
+        // instead of the picture falling behind. Smaller would cap the throughput itself when the round trip is long.
+        runCatching { s.sendBufferSize = (bitRate / 8 / 4).coerceIn(64 * 1024, 256 * 1024) }
         // A viewer that vanished (Wi-Fi gone, phone asleep) sends no pings: its session ends, nothing goes on running.
         s.soTimeout = ScreenWire.SILENT_MS
         val rawOut = s.getOutputStream()
@@ -350,6 +351,12 @@ object ScreenServer {
             var units = 0
             // How long sending waited for the network, per 3 s: mostly waiting means the link cannot carry this bit rate.
             var windowAt = System.nanoTime(); var waited = 0L
+            // screenrecord ended on purpose (a new bit rate or quality) closes its output under the reader: that is the
+            // end of its stream, not of the session.
+            val src = object : java.io.FilterInputStream(p.inputStream) {
+                override fun read(b: ByteArray, off: Int, len: Int) = try { super.read(b, off, len) } catch (_: java.io.IOException) { -1 }
+                override fun available() = try { super.available() } catch (_: java.io.IOException) { 0 }
+            }
             NalSplitter { nal ->
                 val t = System.nanoTime()
                 send(byteArrayOf(Down.VIDEO) + nal)
@@ -364,7 +371,7 @@ object ScreenServer {
                     }
                     windowAt = now; waited = 0L
                 }
-            }.pump(p.inputStream)
+            }.pump(src)
             p.destroy()
             log("screenrecord stopped after $units units (exit ${runCatching { p.waitFor() }.getOrNull()})")
             if (units > 0) { empty = 0; continue }

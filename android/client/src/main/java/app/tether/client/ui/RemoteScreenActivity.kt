@@ -276,19 +276,33 @@ class RemoteScreenActivity : Activity() {
             override fun onBlur() = main.post { hideKeyboard() }.let { }
             override fun onEnd(error: String?) = main.post {
                 val why = connection?.lastError
+                val stats = connection?.stats
                 connection = null
                 main.removeCallbacks(noPicture)
                 app.journal.add("remote screen: ended" + (error?.let { ": ${it.take(120)}" } ?: ""))
+                if (stats != null && stats.inp > 0) app.journal.add("remote screen: $stats")
                 if (error == ScreenConnection.UNREACHABLE) app.journal.add("remote screen: last try ${why ?: "–"}; this phone's networks: " +
                     localNets(fresh = true).joinToString { "${it.ip}/${it.prefix}" }.ifEmpty { "none" })
                 if (isFinishing || error == null) return@post
                 hideKeyboard()
-                if (error == ScreenConnection.UNREACHABLE) unreachable() else problem(getString(R.string.screen_err_ended))
+                if (error == ScreenConnection.UNREACHABLE) { unreachable(); return@post }
+                // A dropped connection (a hotspot hiccup) is taken up again by itself, a few times a minute at most.
+                val now = android.os.SystemClock.elapsedRealtime()
+                retries.removeAll { now - it > 60_000 }
+                if (surfaceUp && retries.size < AUTO_RETRIES) {
+                    retries += now
+                    app.journal.add("remote screen: reconnecting by itself")
+                    subtitle.text = getString(R.string.screen_connecting)
+                    main.postDelayed({ if (connection == null && surfaceUp && !isFinishing) startSession() }, 700)
+                } else problem(getString(R.string.screen_err_ended))
             }.let { }
         }).also { it.start() }
     }
 
     private fun send(u: Up) = connection?.send(u)
+
+    /** When the session last reconnected by itself (within the last minute). */
+    private val retries = ArrayList<Long>()
 
     /** A gesture that began on the picture is on (its moves and its end are sent even beyond the picture's edge). */
     private var touching = false
@@ -632,6 +646,7 @@ class RemoteScreenActivity : Activity() {
 
 /** How long the Android phone may take to start its screen (two launch tries over its debugging connection, then the wait for its server). */
 private const val OFFER_WAIT_MS = 45_000L
+private const val AUTO_RETRIES = 3
 /** After the picture's size, how long the first picture may take. */
 private const val PICTURE_WAIT_MS = 10_000L
 private const val PREF_QUALITY = "quality"

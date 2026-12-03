@@ -26,6 +26,11 @@
 - Remote screen **lag** on a slow link (another phone's hotspot): the Android phone keeps only about 0.2 s of video
   waiting to be sent (it used to queue seconds of it), and lowers the bit rate by itself (down to 1 Mbit/s) when the
   network cannot carry it. The Android client keeps its Wi-Fi out of power saving while the remote screen is open.
+- Remote screen **dropped** each time the picture's bit rate was lowered, and when its quality was changed: the
+  Android phone's server took the end of the old recording for the end of the session. A connection that drops anyway
+  is now taken up again by itself (three times a minute at most) instead of asking to reconnect. The Android client's
+  decoder runs at full speed (it was told nothing of the frame rate and could fall behind), a video unit is waited for
+  instead of dropped when the decoder is busy, and the journal shows the decoder's figures at the end of a session.
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the
