@@ -23,6 +23,11 @@
   hotspot still does not let the main phone's connection in, the SIM phone's server now also connects out to the main
   phone (dial-back), and either one that answers first is used. When neither does, the journal says why. Both apps
   need updating for the dial-back.
+- Remote screen said **"Connected, but no picture arrived"** in the middle of a working session, about 10 s after the
+  picture changed size (the quality changed, or the SIM phone turned): only the session's very first picture was
+  counted, so the next size's picture never ended the wait. And the main phone's own connection to the SIM phone
+  always failed (the Android client lacked the "view network connections" permission, granted without a prompt),
+  leaving only the SIM phone's dial-back to connect; both ways are tried again.
 - Remote screen **lag** on a slow link (another phone's hotspot): the Android phone keeps only about 0.2 s of video
   waiting to be sent (it used to queue seconds of it), and lowers the bit rate by itself (down to 1 Mbit/s) when the
   network cannot carry it. The Android client keeps its Wi-Fi out of power saving while the remote screen is open.

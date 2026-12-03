@@ -166,7 +166,6 @@ class ScreenConnection(
             Thread({ while (!closed && !s.isClosed) { Thread.sleep(ScreenWire.PING_MS); send(Up.Ping) } }, "screen-ping")
                 .apply { isDaemon = true; start() }
             val down = GcmFrames(keys.key, keys.ivDown)
-            var pictured = false
             // What arrived, told to the phone about ten times a second (also the last frames before the screen goes
             // still): it knows how far the picture trails, including what still waits in the network.
             Thread({
@@ -192,6 +191,9 @@ class ScreenConnection(
                         Thread({
                             val info = MediaCodec.BufferInfo()
                             val newest = NewestPicture()
+                            // Told for the first picture of every decoder, not only of the session: a new size (the
+                            // quality changed, the phone turned) is waited for afresh, so its first picture ends the wait.
+                            var pictured = false
                             try {
                                 while (!closed) {
                                     val o = c.dequeueOutputBuffer(info, if (newest.held >= 0) 0 else 20_000)
