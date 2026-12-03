@@ -18,7 +18,8 @@
   recording. Both apps look up their network addresses at most every 10 s instead of on every status update.
 - Remote screen over the SIM phone's **hotspot**: the main phone now connects through the hotspot itself. While the
   hotspot had no internet (the SIM phone's mobile data off), Android sent the connection over mobile data instead,
-  and the SIM phone "could not be found".
+  and the SIM phone "could not be found". And with the hotspot on, the SIM phone's Wi-Fi (so wireless debugging) is
+  off, so its screen server could not be started: the running call helper now starts it (that server only).
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the

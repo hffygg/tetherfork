@@ -25,6 +25,7 @@ class HelperBridge(private val ctx: Context) {
         const val HELLO = 1; const val START = 2; const val STOP = 3; const val DOWN = 4; const val UP = 5
         const val INFO = 6; const val PROBE = 7; const val QUIT = 8; const val SELFTEST = 9; const val AUTH = 10
         const val NET = 11; const val CHALLENGE = 12; const val PROOF = 14; const val LOCAL = 15; const val CALL = 16; const val DIAG = 17
+        const val SCREEN = 18
         private const val PREF_BLOCKED = "audio_blocked_fingerprint"
         private const val PREF_ZERO_CALLS = "audio_zero_calls"
         /** Largest frame we accept from the helper (a 20 ms PCM frame is 640 bytes; JSON infos are small). */
@@ -238,6 +239,20 @@ class HelperBridge(private val ctx: Context) {
             val req = (extra ?: JSONObject()).apply { if (what != null) put("what", what).put("on", on); sub?.let { put("sub", it) } }
             if (!send(NET, req.toString().toByteArray())) { pending = null; return null }
             return try { f.get(25, TimeUnit.SECONDS) } catch (e: Exception) { pending = null; null }
+        }
+    }
+
+    /**
+     * The remote screen's server through the helper (`{start: [args]}`, `{stop: true}`, `log`): it works without the
+     * debugging connection, which a hotspot turns off with Wi-Fi. Null when no helper that knows it is connected.
+     */
+    fun screen(req: JSONObject, timeoutSec: Long = 10): JSONObject? {
+        if (!(connected || tryConnect()) || isStale || (hello?.optInt("version") ?: 0) < 4) return null
+        synchronized(requestLock) {
+            val f = CompletableFuture<JSONObject>()
+            pending = "screen" to f
+            if (!send(SCREEN, req.toString().toByteArray())) { pending = null; return null }
+            return try { f.get(timeoutSec, TimeUnit.SECONDS) } catch (e: Exception) { pending = null; null }
         }
     }
 

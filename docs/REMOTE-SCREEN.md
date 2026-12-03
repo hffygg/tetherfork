@@ -48,7 +48,7 @@ session, so nothing keeps running.
 | Step | Over | What |
 | --- | --- | --- |
 | 1 | Tether's link | The client asks: `x.tether.screen.start {w, bitrate}`. |
-| 2 | The Android phone | If it is on, it starts a screen server: its own short-lived process (shell user, through the debugging connection), not the call-audio helper. |
+| 2 | The Android phone | If it is on, it starts a screen server: its own short-lived process (shell user, through the debugging connection; when that is off, as with a hotspot, which turns Wi-Fi off, the running call-audio helper starts it, with arguments of the server's fixed shape only). |
 | 3 | Tether's link | It answers `x.tether.screen.offer {addrs, port, key, ivd, ivu}`: its local addresses and a one-time key. Refusals answer `{err}`: `off`, `no-adb`, `no-network`, `failed`. |
 | 4 | Local network | The client connects to the first address that answers and proves the key (HMAC of a fresh challenge). Every frame after that is AES-GCM sealed with a counter per direction, so a changed, replayed or dropped frame ends the session. |
 | 5 | Local network | Down: the screen as H.264 (Android's `screenrecord`), its size, "a text box got / lost focus", and what a command did. Up: touches, keys, typing, display dark or lit, quality, and an unlock pattern. |
