@@ -113,9 +113,17 @@ class ThreadScreenTest {
     @Test fun theMenuMutesBlocksOrDeletes() {
         tap(byDesc(a, s(R.string.more_options)))
         val d = alert()!!
-        assertEquals(listOf(s(R.string.mute), s(R.string.block), s(R.string.delete_conversation)), items(d))
-        d.listView.performItemClick(d.listView.adapter.getView(2, null, d.listView), 2, 2); Screens.idle()
+        assertEquals(listOf(s(R.string.copy_number), s(R.string.mute), s(R.string.block), s(R.string.delete_conversation)), items(d))
+        d.listView.performItemClick(d.listView.adapter.getView(3, null, d.listView), 3, 3); Screens.idle()
         assertTrue("deleting asks first", dialogTexts(alert()!!).contains(s(R.string.delete_conversation_confirm)))
+    }
+
+    @Test fun theMenuCopiesTheSendersNumber() {
+        tap(byDesc(a, s(R.string.more_options)))
+        val d = alert()!!
+        d.listView.performItemClick(d.listView.adapter.getView(0, null, d.listView), 0, 0); Screens.idle()
+        val clip = app.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+        assertEquals(ADA, clip?.getItemAt(0)?.text?.toString())
     }
 
     @Test fun aLongPressSelectsATextThatCanBeCopied() {

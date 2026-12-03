@@ -19,6 +19,10 @@
 - Remote screen over the SIM phone's **hotspot**: the main phone now connects through the hotspot itself. While the
   hotspot had no internet (the SIM phone's mobile data off), Android sent the connection over mobile data instead,
   and the SIM phone "could not be found".
+- Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
+  followed (the chat being marked read) put the list back at its end.
+- Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the
+  Messages tab with one chat picked (hold it).
 - Android client: the Link tab's **Network** page has a **Refresh** button, and asks again by itself (every 10 s) after
   an answer like "helper did not answer", instead of keeping that answer until a switch is flipped.
 - Android client: **text notifications show a message-bubble icon** in the status bar and the notification shade

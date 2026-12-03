@@ -1112,6 +1112,8 @@ class MainActivity : Activity() {
             setPadding(dp(4), dp(4), dp(4), dp(4)); background = bar()
             listOfNotNull(
                 one?.let { c -> chatAction(R.drawable.ic_call, getString(R.string.call)) { app.dial(c.address, s.preferredSim(c.address)); done() } },
+                one?.let { c -> chatAction(R.drawable.ic_copy, getString(R.string.copy_number)) {
+                    copy(c.address); android.widget.Toast.makeText(this@MainActivity, R.string.copied, android.widget.Toast.LENGTH_SHORT).show(); done() } },
                 chatAction(R.drawable.ic_mark_read, getString(R.string.action_read)) { picked.forEach { s.markRead(it.thread) }; done() },
                 chatAction(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, getString(if (muted) R.string.unmute else R.string.mute)) {
                     picked.forEach { s.setMuted(it.thread, !muted) }; done() },
