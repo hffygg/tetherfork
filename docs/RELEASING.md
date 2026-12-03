@@ -6,11 +6,26 @@ were built from that tag. One version number drives everything:
 | Where | What follows `VERSION` |
 | --- | --- |
 | `VERSION` (repository root) | the single source, e.g. `1.2.0` or `1.2.0-rc.1` |
-| Android A54 app and client | `versionName` = `VERSION`; `versionCode` = major·1000000 + minor·10000 + patch·100 + 99 (a pre-release `-rc.N` uses N instead of 99, so it sorts before the release). Read by `android/app` and `android/client` `build.gradle.kts` |
+| Android A54 app and client | `versionName` = `VERSION`; `versionCode` = major·1000000 + minor·10000 + patch·100 + 99 (a pre-release `-rc.N` uses N instead of 99), **but at most 1050099 (1.5.0's): every release from 1.5.0 on keeps that same versionCode**, see [Going back to an earlier version](#going-back-to-an-earlier-version). The in-app updaters compare version names (`android/core` `Versions.kt`). Read by `android/app` and `android/client` `build.gradle.kts` |
 | iPhone app | `MARKETING_VERSION` (without the suffix) and `CURRENT_PROJECT_VERSION` (= the versionCode) in `ios/project.yml` and the generated project, written by `tools/release.sh` |
 | Swift package TetherCore | the git tag `v<version>` |
 
 `tools/release.sh --code 1.2.0` prints the versionCode of a version.
+
+## Going back to an earlier version
+
+Android refuses to install an APK whose versionCode is lower than the installed one's, and uninstalling first loses the
+pairing and every setting. So from 1.5.0 on every release has the same versionCode (1050099): the APK of any release
+from 1.5.0 on installs over any other, an older one too, with the data kept. When a release goes wrong, install the
+APKs of the last good one from its GitHub Release (both phones) and keep using them until a fixed release is out.
+
+- The branch `1.5.0` keeps the code of 1.5.0 as a known-good reference to compare with or restore from.
+- Versions before 1.5.0 have lower versionCodes and do not install over 1.5.0 or later.
+- The in-app update check goes by the version name, so going back does not stop the next newer release being offered.
+- Keep stored data readable by older versions: a setting or file a new version adds must be one an older version
+  ignores, never a changed format of an existing one (there is no database; settings are SharedPreferences).
+- 1.5.0 itself still compares versionCodes, so its in-app updater cannot take 1.5.1 (it reports the APK as not this
+  app): install 1.5.1 by hand once; 1.5.1 and later update themselves again.
 
 ## 1. A release key (once)
 
