@@ -32,6 +32,7 @@ import app.tether.client.R
 import app.tether.client.ext.screenExtension
 import app.tether.client.screen.DialBack
 import app.tether.client.screen.PinStore
+import app.tether.client.screen.AutoRetry
 import app.tether.client.screen.ScreenConnection
 import app.tether.client.screen.ScreenModel
 import app.tether.client.screen.bindToLocalNetwork
@@ -287,10 +288,7 @@ class RemoteScreenActivity : Activity() {
                 hideKeyboard()
                 if (error == ScreenConnection.UNREACHABLE) { unreachable(); return@post }
                 // A dropped connection (a hotspot hiccup) is taken up again by itself, a few times a minute at most.
-                val now = android.os.SystemClock.elapsedRealtime()
-                retries.removeAll { now - it > 60_000 }
-                if (surfaceUp && retries.size < AUTO_RETRIES) {
-                    retries += now
+                if (surfaceUp && retries.take(android.os.SystemClock.elapsedRealtime())) {
                     app.journal.add("remote screen: reconnecting by itself")
                     subtitle.text = getString(R.string.screen_connecting)
                     main.postDelayed({ if (connection == null && surfaceUp && !isFinishing) startSession() }, 700)
@@ -301,8 +299,8 @@ class RemoteScreenActivity : Activity() {
 
     private fun send(u: Up) = connection?.send(u)
 
-    /** When the session last reconnected by itself (within the last minute). */
-    private val retries = ArrayList<Long>()
+    /** How often the session reconnected by itself lately. */
+    private val retries = AutoRetry()
 
     /** A gesture that began on the picture is on (its moves and its end are sent even beyond the picture's edge). */
     private var touching = false
@@ -646,7 +644,6 @@ class RemoteScreenActivity : Activity() {
 
 /** How long the Android phone may take to start its screen (two launch tries over its debugging connection, then the wait for its server). */
 private const val OFFER_WAIT_MS = 45_000L
-private const val AUTO_RETRIES = 3
 /** After the picture's size, how long the first picture may take. */
 private const val PICTURE_WAIT_MS = 10_000L
 private const val PREF_QUALITY = "quality"
