@@ -44,4 +44,19 @@ class ScreenSessionsTest {
         val hub = File("src/main/java/app/tether/link/Hub.kt").readText()
         assertFalse("Hub knows nothing of the remote screen", hub.contains("screen.Screen") || hub.contains("ScreenSessions"))
     }
+
+    @Test fun dialBackOnlyToWellFormedAddressesOnOurNetwork() {
+        val ours = listOf(ScreenSessions.Addr("192.168.43.1", 24))
+        assertTrue(ScreenSessions.onOurNetwork("192.168.43.57", ours))
+        assertFalse("not ourselves", ScreenSessions.onOurNetwork("192.168.43.1", ours))
+        assertFalse("another network", ScreenSessions.onOurNetwork("10.0.0.5", ours))
+        assertFalse("not an address", ScreenSessions.onOurNetwork("a.b.c.d", ours))
+        val tok = "0123456789abcdef0123456789abcdef"
+        fun body(port: Int, t: String) = org.json.JSONObject().put("back", org.json.JSONArray(listOf("192.168.43.57", "x"))).put("bport", port).put("btok", t)
+        val b = ScreenSessions.Back.of(body(40000, tok))!!
+        assertEquals(listOf("192.168.43.57"), b.addrs); assertEquals(40000, b.port)
+        assertEquals(null, ScreenSessions.Back.of(body(80, tok)))
+        assertEquals(null, ScreenSessions.Back.of(body(40000, "zz")))
+        assertEquals(null, ScreenSessions.Back.of(org.json.JSONObject()))
+    }
 }

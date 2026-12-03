@@ -164,11 +164,11 @@ class Notifier(private val app: ClientApp) {
      * bundle with everything else, so missed calls and texts each get their own (as the battery alert does). Shown as
      * "[countText] N"; gone with the group's last notification.
      */
-    private fun syncSummary(tag: String, group: String, channel: String, countText: Int, open: PendingIntent) {
+    private fun syncSummary(tag: String, group: String, channel: String, countText: Int, open: PendingIntent, icon: Int = R.drawable.ic_tether) {
         val n = runCatching { nm.activeNotifications.count { it.tag == tag } }.getOrDefault(1)
         if (n == 0) { nm.cancel(TAG_SUMMARY, group.hashCode()); return }
         nm.notify(TAG_SUMMARY, group.hashCode(), Notification.Builder(app, channel)
-            .setSmallIcon(R.drawable.ic_tether)
+            .setSmallIcon(icon)
             .setContentTitle(app.getString(countText, n))
             .setGroup(group).setGroupSummary(true)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
@@ -178,7 +178,7 @@ class Notifier(private val app: ClientApp) {
     }
 
     private fun smsSummary() = syncSummary(TAG_SMS, GROUP_SMS, CH_SMS, R.string.new_messages_n,
-        pi(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MESSAGES), 6))
+        pi(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MESSAGES), 6), R.drawable.ic_sms)
 
     // ------------------------------------------------------------------ texts
 
@@ -197,7 +197,7 @@ class Notifier(private val app: ClientApp) {
             .addRemoteInput(RemoteInput.Builder(KEY_REPLY).setLabel(app.getString(R.string.reply)).build()).build()
         val read = Notification.Action.Builder(null, app.getString(R.string.mark_read), br(ACTION_READ, m.thread.toInt()) { putExtra(EXTRA_THREAD, m.thread) }).build()
         nm.notify(TAG_SMS, m.thread.toInt(), Notification.Builder(app, CH_SMS)
-            .setSmallIcon(R.drawable.ic_tether)
+            .setSmallIcon(R.drawable.ic_sms)
             .setStyle(style)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .apply { shortcut?.let { setShortcutId(it) } }

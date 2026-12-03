@@ -13,8 +13,45 @@
   **quality** (Fast / Balanced / Sharp, changed live), a **screenshot** saved to Pictures/Tether, and **Unlock with a
   pattern**: drawn once on the main phone, then drawn on the SIM phone's lock screen for you. Each picture now shows as
   soon as the SIM phone's screen changes (it waited for the next change before).
+- Remote screen runs cooler: the SIM phone records at 60 Hz during a session (put back after), and a session whose
+  other phone vanished (left the Wi-Fi, fell asleep) ends within 20 s instead of keeping the SIM phone awake and
+  recording. Both apps look up their network addresses at most every 10 s instead of on every status update.
+- Remote screen over the SIM phone's **hotspot**: the main phone now connects through the hotspot itself. While the
+  hotspot had no internet (the SIM phone's mobile data off), Android sent the connection over mobile data instead,
+  and the SIM phone "could not be found". And with the hotspot on, the SIM phone's Wi-Fi (so wireless debugging) is
+  off, so its screen server could not be started: the running call helper now starts it (that server only). Where the
+  hotspot still does not let the main phone's connection in, the SIM phone's server now also connects out to the main
+  phone (dial-back), and either one that answers first is used. When neither does, the journal says why. Both apps
+  need updating for the dial-back.
+- Remote screen **lag** on a slow link (another phone's hotspot): the Android phone keeps only about 0.2 s of video
+  waiting to be sent (it used to queue seconds of it), and lowers the bit rate by itself (down to 1 Mbit/s) when the
+  network cannot carry it. The Android client keeps its Wi-Fi out of power saving while the remote screen is open.
+- Remote screen **dropped** each time the picture's bit rate was lowered, and when its quality was changed: the
+  Android phone's server took the end of the old recording for the end of the session. A connection that drops anyway
+  is now taken up again by itself (three times a minute at most) instead of asking to reconnect. The Android client's
+  decoder runs at full speed (it was told nothing of the frame rate and could fall behind), a video unit is waited for
+  instead of dropped when the decoder is busy, and the journal shows the decoder's figures at the end of a session.
+- Remote screen **fell further and further behind** after a while, worst with fast changes: the video queued up in
+  screenrecord's pipe and the socket and never caught up. The Android phone now reads screenrecord as it comes, knows
+  how old each part is, and when the picture trails by more than 0.4 s drops the backlog and starts afresh with a whole
+  picture (the bit rate is lowered when that happens twice in 30 s). The socket keeps only about 0.1 s, and the client
+  shows only the newest decoded picture. The decoder's figures now reach the journal also when the screen is closed.
+  The main phone also takes Wi-Fi's high-performance lock next to the low-latency one: Android honours low latency
+  only while the screen is in front (split screen, a notification shade), and Wi-Fi power saving then delivered the
+  video in bursts.
+- Remote screen **stuttered on a hotspot**: the catch-up above fired every few seconds, even at 1 Mbit/s, and each
+  one stopped the picture for a moment. Its send buffer was too small for Wi-Fi, which delivers in bursts with pauses of
+  a few hundred ms. The buffer now holds about a second, and the main phone reports about ten times a second how many
+  frames arrived, so the Android phone still knows how far the picture trails (also what waits in the network) and
+  starts afresh only past 1 s. An older main phone that does not report gets the small buffer and the old rule.
+- Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
+  followed (the chat being marked read) put the list back at its end.
+- Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the
+  Messages tab with one chat picked (hold it).
 - Android client: the Link tab's **Network** page has a **Refresh** button, and asks again by itself (every 10 s) after
   an answer like "helper did not answer", instead of keeping that answer until a switch is flipped.
+- Android client: **text notifications show a message-bubble icon** in the status bar and the notification shade
+  instead of the Tether phone icon. Call and missed-call notifications keep the phone icon.
 
 - SIM phone app: on Samsung phones with Samsung's own chips (Exynos), **Muted** now uses Android's microphone mute
   instead of Samsung's switch, which **Kept out of the call** uses. On a Galaxy S23 FE (One UI 8.5) Samsung's switch

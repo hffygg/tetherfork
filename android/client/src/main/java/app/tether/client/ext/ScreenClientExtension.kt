@@ -24,8 +24,10 @@ class ScreenClientExtension : TetherExtension {
     fun session(sessions: List<ExtensionSession>): ExtensionSession? = sessions.firstOrNull { it.version != null }
 
     /** Asks for a session; false when the phone does not have the remote screen or the link is down. */
-    fun start(s: ExtensionSession, maxW: Int, bitRate: Int): Boolean {
-        pending = s.request(ScreenWire.START, JSONObject().put("w", maxW).put("bitrate", bitRate))
+    fun start(s: ExtensionSession, maxW: Int, bitRate: Int, extra: JSONObject? = null): Boolean {
+        val body = JSONObject().put("w", maxW).put("bitrate", bitRate)
+        extra?.let { e -> e.keys().forEach { body.put(it, e.get(it)) } }
+        pending = s.request(ScreenWire.START, body)
         return pending != null
     }
 

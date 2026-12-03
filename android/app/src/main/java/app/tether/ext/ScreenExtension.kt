@@ -30,9 +30,11 @@ class ScreenExtension(private val app: TetherApp) : TetherExtension {
         when (message.t) {
             ScreenWire.START -> if (message.id != null) {
                 val w = message.b.optInt("w", 1080); val rate = message.b.optInt("bitrate", 6_000_000)
+                // Dial-back (newer clients): where this phone's server may connect out to the client.
+                val back = ScreenSessions.Back.of(message.b)
                 // The debugging connection can take seconds: not on the extension thread.
                 Thread({
-                    val answer = runCatching { ScreenSessions.start(app, w, rate) }.getOrElse { JSONObject().put("err", ScreenWire.Refused.FAILED) }
+                    val answer = runCatching { ScreenSessions.start(app, w, rate, back) }.getOrElse { JSONObject().put("err", ScreenWire.Refused.FAILED) }
                     if (!answer.has("err")) owner = session
                     session.reply(message, answer, ScreenWire.OFFER)
                 }, "screen-start").apply { isDaemon = true; start() }

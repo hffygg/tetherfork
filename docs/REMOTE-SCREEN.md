@@ -38,17 +38,20 @@ The **⋮** menu:
   (the phone's full width, 12 Mbit/s). It changes at once, without reconnecting, and is remembered.
 - **Screenshot:** the picture as shown, saved on the client to Pictures/Tether.
 
-While a client is viewing, the Android phone shows a notification with **Stop**.
+While a client is viewing, the Android phone shows a notification with **Stop**. During a session it runs its display
+at 60 Hz (half the frames to record on a 120 Hz phone, so it stays cooler); its setting is put back at the end. Each
+side pings the other every 5 s: a phone that hears nothing for 20 s (the other one left the network or slept) ends the
+session, so nothing keeps running.
 
 ## How it works
 
 | Step | Over | What |
 | --- | --- | --- |
-| 1 | Tether's link | The client asks: `x.tether.screen.start {w, bitrate}`. |
-| 2 | The Android phone | If it is on, it starts a screen server: its own short-lived process (shell user, through the debugging connection), not the call-audio helper. |
+| 1 | Tether's link | The client asks: `x.tether.screen.start {w, bitrate}`, optionally with `{back, bport, btok}`: its own addresses, a port it listens on and a one-time token, for the dial-back (step 4). |
+| 2 | The Android phone | If it is on, it starts a screen server: its own short-lived process (shell user, through the debugging connection; when that is off, as with a hotspot, which turns Wi-Fi off, the running call-audio helper starts it, with arguments of the server's fixed shape only). |
 | 3 | Tether's link | It answers `x.tether.screen.offer {addrs, port, key, ivd, ivu}`: its local addresses and a one-time key. Refusals answer `{err}`: `off`, `no-adb`, `no-network`, `failed`. |
-| 4 | Local network | The client connects to the first address that answers and proves the key (HMAC of a fresh challenge). Every frame after that is AES-GCM sealed with a counter per direction, so a changed, replayed or dropped frame ends the session. |
-| 5 | Local network | Down: the screen as H.264 (Android's `screenrecord`), its size, "a text box got / lost focus", and what a command did. Up: touches, keys, typing, display dark or lit, quality, and an unlock pattern. |
+| 4 | Local network | The client connects to the first address that answers; at the same time the server connects out to the client's addresses on its own networks (dial-back: a hotspot may not let the client's connection in) and first sends the token. The first connection either way is kept. Then the client proves the key (HMAC of a fresh challenge). Every frame after that is AES-GCM sealed with a counter per direction, so a changed, replayed or dropped frame ends the session. |
+| 5 | Local network | Down: the screen as H.264 (Android's `screenrecord`; read as it comes and sent from a queue, with a socket buffer of about a second so Wi-Fi pauses pass; the client reports about ten times a second how many frames arrived, so the phone knows how far the picture trails, including what waits in the network, and when that is more than 1 s the backlog is dropped and the picture starts afresh (0.4 s in the queue, with a small socket buffer, for a client that does not report), and the bit rate is lowered when that happens twice in 30 s or sending keeps waiting for the network; the client shows only the newest decoded picture), its size, "a text box got / lost focus", and what a command did. Up: touches, keys, typing, display dark or lit, quality, an unlock pattern, and how many video frames arrived. |
 | 6 | Tether's link | `x.tether.screen.stop` when the viewer closes; the server also ends when its connection or the client's link ends. |
 
 The Android phone's status carries `ext["x.tether.screen"] = {on, addrs:[{ip, prefix}]}` (only to a client that has the

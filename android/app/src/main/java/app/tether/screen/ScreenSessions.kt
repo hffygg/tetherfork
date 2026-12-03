@@ -36,6 +36,8 @@ object ScreenSessions {
     class Local(val port: Int, val token: String)
     @Volatile var local: Local? = null; private set
     @Volatile var running = false; private set
+    /** The running server was started by the call helper: stop it (and read its log) the same way. */
+    @Volatile private var byHelper = false
 
     fun enabled(app: TetherApp) = app.prefs.getBoolean(PREF_ON, false)
 
@@ -46,7 +48,16 @@ object ScreenSessions {
      * This phone's addresses a client on the same local network can reach: Wi-Fi, its hotspot, Ethernet, a VPN; never
      * the mobile network (carrier addresses are not reachable from a phone beside it).
      */
-    fun addrs(): List<Addr> = runCatching {
+    @Volatile private var addrsCache: Pair<Long, List<Addr>>? = null
+
+    /** [lookUpAddrs], at most every 10 s: the status (which carries them) goes out often. */
+    fun addrs(fresh: Boolean = false): List<Addr> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        addrsCache?.let { (at, a) -> if (!fresh && now - at < 10_000) return a }
+        return lookUpAddrs().also { addrsCache = now to it }
+    }
+
+    private fun lookUpAddrs(): List<Addr> = runCatching {
         NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && usable(it.name) }.flatMap { ni ->
             ni.interfaceAddresses.mapNotNull { ia ->
                 (ia.address as? Inet4Address)?.takeIf { !it.isLoopbackAddress && !it.isLinkLocalAddress }
@@ -64,12 +75,42 @@ object ScreenSessions {
     }
 
     /** The answer to a client's start: the offer, or `{err}`. Blocks (the debugging connection): not on the main thread. */
-    @Synchronized fun start(app: TetherApp, maxW: Int, bitRate: Int): JSONObject {
+    /**
+     * Dial-back: the client's own addresses and listening port, and a one-time token it checks. The server connects out
+     * to it as well as waiting for it, as a hotspot may let only one direction through.
+     */
+    class Back(val addrs: List<String>, val port: Int, val token: String) {
+        companion object {
+            private val IP = Regex("\\d{1,3}(\\.\\d{1,3}){3}")
+            private val TOKEN = Regex("[0-9a-f]{32}")
+            fun of(b: JSONObject): Back? {
+                val a = b.optJSONArray("back") ?: return null
+                val ips = (0 until minOf(a.length(), 8)).map { a.optString(it) }.filter { IP.matches(it) }
+                val port = b.optInt("bport"); val token = b.optString("btok")
+                return if (ips.isEmpty() || port !in 1024..65535 || !TOKEN.matches(token)) null else Back(ips, port, token)
+            }
+        }
+    }
+
+    /** Whether [ip] is on the same network as one of [ours] (only there may the server connect out). */
+    fun onOurNetwork(ip: String, ours: List<Addr>): Boolean {
+        fun bits(a: String) = a.split('.').fold(0L) { acc, p -> (acc shl 8) or (p.toLongOrNull() ?: return -1L) }
+        val x = bits(ip); if (x < 0) return false
+        return ours.any { o ->
+            val y = bits(o.ip); val p = o.prefix.coerceIn(8, 32)
+            val mask = (0xffffffffL shl (32 - p)) and 0xffffffffL
+            y >= 0 && (x and mask) == (y and mask) && x != y
+        }
+    }
+
+    @Synchronized fun start(app: TetherApp, maxW: Int, bitRate: Int, back: Back? = null): JSONObject {
         LinkLog.add("remote screen: a client asks for it")
         if (!enabled(app)) return err(ScreenWire.Refused.OFF)
-        val addrs = addrs()
+        val addrs = addrs(fresh = true)
         if (addrs.isEmpty()) return err(ScreenWire.Refused.NO_NETWORK)
-        if (!Adb.hasSecureSettings(app) || !(app.prefs.getBoolean("adb_paired", false) || app.prefs.getBoolean(Adb.PREF_LEGACY, false)))
+        // The call helper, when it runs, starts the server without the debugging connection (off with a hotspot).
+        val helperUp = runCatching { app.hub.helper.connected || app.hub.helper.tryConnect() }.getOrDefault(false)
+        if (!helperUp && (!Adb.hasSecureSettings(app) || !(app.prefs.getBoolean("adb_paired", false) || app.prefs.getBoolean(Adb.PREF_LEGACY, false))))
             return err(ScreenWire.Refused.NO_ADB)
         val keys = ScreenKeys.fresh()
         val rnd = java.security.SecureRandom()
@@ -83,8 +124,12 @@ object ScreenSessions {
         val before = (if (current.isNotEmpty() && current != ours) current else app.prefs.getString(PREF_KEYBOARD_BEFORE, null).orEmpty())
             .takeIf { SAFE.matches(it) }.orEmpty()
         if (before.isNotEmpty()) app.prefs.edit().putString(PREF_KEYBOARD_BEFORE, before).apply()
-        val args = listOf(port, ScreenWire.hex(keys.key), ScreenWire.hex(keys.ivDown), ScreenWire.hex(keys.ivUp), maxW.coerceIn(360, 2160),
-            bitRate.coerceIn(500_000, 20_000_000), localPort, token, ours, before.ifEmpty { "null" }).joinToString(" ")
+        val argList = listOf(port, ScreenWire.hex(keys.key), ScreenWire.hex(keys.ivDown), ScreenWire.hex(keys.ivUp), maxW.coerceIn(360, 2160),
+            bitRate.coerceIn(500_000, 20_000_000), localPort, token, ours, before.ifEmpty { "null" }).map { it.toString() } +
+            (back?.addrs?.filter { onOurNetwork(it, addrs) }?.takeIf { it.isNotEmpty() }
+                ?.let { listOf(it.joinToString(","), back.port.toString(), back.token) } ?: emptyList())
+        if (back != null) LinkLog.add("remote screen: dial-back ${if (argList.size > 10) "on" else "off (the client is on another network)"}")
+        val args = argList.joinToString(" ")
         local = Local(localPort, token)
         val apk = app.applicationInfo.sourceDir
         val cmd = "pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; sleep 0.2; " +
@@ -92,10 +137,17 @@ object ScreenSessions {
             "</dev/null >/data/local/tmp/tether-screen.log 2>&1 &); sleep 0.5; echo launched"
         // Twice at most. The launch's answer can be lost while the server did start: then it is listening and used.
         var up = false
-        for (attempt in 1..2) {
+        // First through the helper: no debugging connection needed, and quicker.
+        val viaHelper = runCatching { app.hub.helper.screen(JSONObject().put("start", JSONArray(argList))) }.getOrNull()
+        if (viaHelper != null) {
+            up = viaHelper.optBoolean("ok") && listening(port, 8000)
+            LinkLog.add("remote screen: started by the call helper: " + if (up) "listening" else viaHelper.optString("err", "not listening"))
+            if (up) byHelper = true
+        }
+        if (!up) for (attempt in 1..2) {
             val r = sh(app, cmd, 8, until = "launched")
             up = listening(port, if (r.contains("launched")) 8000 else 1500)
-            if (up) break
+            if (up) { byHelper = false; break }
             LinkLog.add("remote screen: launch attempt $attempt: ${r.ifBlank { "no answer" }.take(160)}, not listening")
         }
         if (!up) {
@@ -126,7 +178,9 @@ object ScreenSessions {
 
     /** The server's own log (its last lines) into the link log, so a problem report shows what it did. */
     private fun serverLog(app: TetherApp) {
-        val tail = sh(app, "tail -n 25 /data/local/tmp/tether-screen.log 2>/dev/null", 8)
+        val fromHelper = runCatching { app.hub.helper.screen(JSONObject().put("log", true)) }.getOrNull()?.optJSONArray("log")
+        val tail = fromHelper?.let { j -> List(j.length()) { j.optString(it) }.joinToString("\n") }
+            ?: sh(app, "tail -n 25 /data/local/tmp/tether-screen.log 2>/dev/null", 8)
         tail.lines().filter { it.isNotBlank() }.forEach { LinkLog.add("remote screen server: ${it.take(220)}") }
     }
 
@@ -154,8 +208,9 @@ object ScreenSessions {
         if (!running && local == null) return
         running = false; local = null
         serverLog(app)
+        val helperStopped = byHelper && runCatching { app.hub.helper.screen(JSONObject().put("stop", true)) }.getOrNull()?.optBoolean("ok") == true
         // Read up to "stopped" only: adbd may keep the stream open after the command is done.
-        sh(app, "pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; echo stopped", 8, until = "stopped")
+        if (!helperStopped) sh(app, "pkill -f 'app[.]tether[.]screen[.]ScreenServer' 2>/dev/null; echo stopped", 8, until = "stopped")
         notify(app, false)
         LinkLog.add("remote screen: stopped")
     }
@@ -166,6 +221,9 @@ object ScreenSessions {
      */
     fun repairKeyboard(app: TetherApp) {
         if (running) return
+        // The display's refresh rate too, if a session ended without putting it back (no server running now).
+        if (enabled(app)) sh(app, "pgrep -f 'app[.]tether[.]screen[.]ScreenServer' >/dev/null || " +
+            "{ [ -f $RESTORE ] && sh $RESTORE; rm -f $RESTORE; }; echo done", 8, until = "done")
         val ours = "${app.packageName}/${RemoteKeyboard::class.java.name}"
         if (Settings.Secure.getString(app.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) != ours) return
         val before = app.prefs.getString(PREF_KEYBOARD_BEFORE, null)?.takeIf { SAFE.matches(it) }
@@ -173,6 +231,8 @@ object ScreenSessions {
     }
 
     private val SAFE = Regex("[A-Za-z0-9._/]{3,200}")
+    /** Written by the screen server: the display settings it changed for a session, to put back. */
+    private const val RESTORE = "/data/local/tmp/tether-screen-restore.sh"
 
     private fun err(code: String): JSONObject {
         LinkLog.add("remote screen: refused ($code)")

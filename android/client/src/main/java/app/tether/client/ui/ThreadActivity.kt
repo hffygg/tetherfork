@@ -63,7 +63,11 @@ class ThreadActivity : Activity() {
         app.state.onThreadMoved = { from, to -> if (from == thread) thread = to }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(col(R.color.background)) }
         header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(8), dp(8)) }
-        title = label(app.displayName(address), size = 19f, bold = true).apply { setSingleLine() }
+        title = label(app.displayName(address), size = 19f, bold = true).apply {
+            setSingleLine()
+            // Hold the name: its number copied (also in ⋮).
+            setOnLongClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); copyNumber(); true }
+        }
         header.addView(title.weight())
         header.addView(iconButton(R.drawable.ic_call, getString(R.string.call), R.color.accent) { app.dial(address, sub) })
         header.addView(iconButton(R.drawable.ic_more_vert, getString(R.string.more_options)) { menu() })
@@ -148,15 +152,10 @@ class ThreadActivity : Activity() {
         // The texts waiting to be sent by the Android phone come last, as dashed bubbles.
         val waiting = s.scheduledFor(address)
         val rows: List<Any> = items + waiting
-        list.adapter = Rows(rows) { item ->
-            when (item) {
-                is ThreadLayout.Item.Day -> dayHeading(dayName(item.day))
-                ThreadLayout.Item.Unread -> unreadLine()
-                is ThreadLayout.Item.Msg -> bubble(item)
-                is ScheduledText -> scheduledBubble(item)
-                else -> View(this)
-            }
-        }
+        // One adapter, its rows updated in place: a new adapter on every redraw put the list back at its end (it is
+        // stacked from the bottom), so the place it was opened at (the first unread text) was lost a moment later.
+        rowData.clear(); rowData.addAll(rows)
+        if (list.adapter == null) list.adapter = rowAdapter else rowAdapter.notifyDataSetChanged()
         // Texts deleted meanwhile are no longer selected.
         picked?.retainAll(msgs.mapTo(HashSet()) { it.id })
         selectionBar(msgs)
@@ -168,9 +167,24 @@ class ThreadActivity : Activity() {
             // Lit for a moment, then as the others.
             list.postDelayed({ focus = null; render() }, 1600)
         } else if (first && unreadAt >= 0) list.setSelectionFromTop(unreadAt, dp(8))
-        else if (atEnd || msgs.size + waiting.size != lastCount) list.setSelection(rows.size - 1)
+        // New texts: followed when the end was in sight, or when it is one sent from here; otherwise the place is kept.
+        else if (first || (msgs.size + waiting.size > lastCount && (atEnd || msgs.lastOrNull()?.let(ThreadLayout::mine) == true)))
+            list.setSelection(rows.size - 1)
         lastCount = msgs.size + waiting.size
         list.post { updatePinned() }
+    }
+
+    private val rowData = ArrayList<Any>()
+    private val rowAdapter by lazy {
+        Rows(rowData) { item ->
+            when (item) {
+                is ThreadLayout.Item.Day -> dayHeading(dayName(item.day))
+                ThreadLayout.Item.Unread -> unreadLine()
+                is ThreadLayout.Item.Msg -> bubble(item)
+                is ScheduledText -> scheduledBubble(item)
+                else -> View(this)
+            }
+        }
     }
 
     /** A day's name in a rounded chip (the headings and the pinned day). */
@@ -455,17 +469,24 @@ class ThreadActivity : Activity() {
     private fun menu() {
         val s = app.state
         val muted = thread != Long.MIN_VALUE && s.isMuted(thread); val blocked = s.isBlocked(address)
-        val opts = listOf(getString(if (muted) R.string.unmute else R.string.mute), getString(if (blocked) R.string.unblock else R.string.block),
-            getString(R.string.delete_conversation))
+        val opts = listOf(getString(R.string.copy_number), getString(if (muted) R.string.unmute else R.string.mute),
+            getString(if (blocked) R.string.unblock else R.string.block), getString(R.string.delete_conversation))
         AlertDialog.Builder(this).setItems(opts.toTypedArray()) { _, w ->
             when (w) {
-                0 -> if (thread != Long.MIN_VALUE) s.setMuted(thread, !muted)
-                1 -> s.setBlocked(address, !blocked)
-                2 -> AlertDialog.Builder(this).setMessage(R.string.delete_conversation_confirm)
+                0 -> copyNumber()
+                1 -> if (thread != Long.MIN_VALUE) s.setMuted(thread, !muted)
+                2 -> s.setBlocked(address, !blocked)
+                3 -> AlertDialog.Builder(this).setMessage(R.string.delete_conversation_confirm)
                     .setPositiveButton(R.string.delete) { _, _ -> if (thread != Long.MIN_VALUE) s.deleteConversation(thread); finish() }
                     .setNegativeButton(android.R.string.cancel, null).show()
             }
         }.show()
+    }
+
+    /** The sender's number (or name, for a sender that has no number) to the clipboard. */
+    private fun copyNumber() {
+        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("number", address))
+        android.widget.Toast.makeText(this, R.string.copied, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     companion object { private const val PIN_TOP = 0; private const val HEADING_TOP = 18; const val EXTRA_ADDRESS = "address"; const val EXTRA_THREAD = "thread"; const val EXTRA_FOCUS = "focus" }

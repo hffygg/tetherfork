@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import app.tether.core.screen.Down
 import app.tether.core.screen.GcmFrames
+import app.tether.core.screen.InFlight
 import app.tether.core.screen.NalSplitter
 import app.tether.core.screen.ScreenAuth
 import app.tether.core.screen.ScreenGeometry
@@ -32,7 +33,8 @@ import java.net.Socket
  * back at the end): it connects to this process on 127.0.0.1 with a one-time token, reports the focused text box, and
  * types what the client sends, in any language.
  *
- * Arguments: `port keyHex ivDownHex ivUpHex maxWidth bitRate localPort localTokenHex keyboardComponent previousKeyboard`.
+ * Arguments: `port keyHex ivDownHex ivUpHex maxWidth bitRate localPort localTokenHex keyboardComponent previousKeyboard`
+ * and, for dial-back, `clientAddrs(comma-separated) clientPort clientTokenHex`.
  */
 object ScreenServer {
     private const val ACCEPT_MS = 20_000
@@ -55,6 +57,25 @@ object ScreenServer {
         System.exit(0)
     }
 
+    /**
+     * Connects out to the client's own listening port (dial-back) until [stop]: each connection opens with the one-time
+     * token the client sent with its request (over the link), then goes into [into] to prove the key like any other.
+     */
+    private fun dialBack(addrs: List<String>, port: Int, token: ByteArray, into: java.util.concurrent.BlockingQueue<Socket>, stop: () -> Boolean) {
+        var said = false
+        while (!stop()) {
+            for (a in addrs) {
+                if (stop()) return
+                val c = Socket()
+                val ok = runCatching { c.connect(InetSocketAddress(a, port), 2000); c.getOutputStream().apply { write(token); flush() } }
+                if (ok.isSuccess) { log("dial-back: connected to $a"); into.offer(c); return }
+                runCatching { c.close() }
+                if (!said) { said = true; log("dial-back to $a: ${ok.exceptionOrNull()}") }
+            }
+            Thread.sleep(500)
+        }
+    }
+
     private var restored = false
 
     private fun cleanUp(args: Array<String>) {
@@ -63,6 +84,7 @@ object ScreenServer {
         runCatching { record?.destroy() }
         // The display lit again whatever happened (a dark phone nobody controls would look dead).
         if (dark || darkBy != null) runCatching { displayPower(true) }
+        restoreSettings()
         // The keyboard used before the session, back (Tether's is only for the session).
         val ours = args.getOrNull(8).orEmpty(); val before = args.getOrNull(9).orEmpty()
         if (ours.isNotEmpty()) {
@@ -85,22 +107,36 @@ object ScreenServer {
         // Listening first: the client is told where to connect as soon as this port is open (the app checks it).
         val ss = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port)) }
         log("listening on port $port")
+        // A session left over from a crash put its settings back first; then 60 Hz for this one.
+        restoreSettings()
+        limitRefreshRate()
         // Then Tether's keyboard, for the session only (`ime` takes a few seconds on some phones).
         sh("ime", "enable", ourKeyboard); sh("ime", "set", ourKeyboard)
         log("keyboard: ${sh("settings", "get", "secure", "default_input_method").trim()}")
         Thread({ keyboardLink(localPort, localToken) }, "screen-keyboard").apply { isDaemon = true; start() }
 
         // The first connection that proves the key; others are closed and the wait goes on (until ACCEPT_MS), so a
-        // device on the same network cannot take the session away. Then the port is closed.
-        val (s, raw) = ss.use {
+        // device on the same network cannot take the session away. Connections come in on the port, or, when the
+        // client gave its own addresses (dial-back), go out to it: a hotspot can let one direction through and not the
+        // other. Then the port is closed.
+        val found = java.util.concurrent.LinkedBlockingQueue<Socket>()
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        Thread({
+            while (!done.get()) { val c = runCatching { ss.accept() }.getOrNull() ?: break; found.offer(c) }
+        }, "screen-accept").apply { isDaemon = true; start() }
+        if (args.size >= 13) {
+            val back = args[10].split(',').filter { it.isNotBlank() }; val bport = args[11].toInt(); val btok = ScreenWire.unhex(args[12])
+            log("dial-back to ${back.size} address(es)")
+            Thread({ dialBack(back, bport, btok, found) { done.get() } }, "screen-dial").apply { isDaemon = true; start() }
+        }
+        val (s, raw) = try {
             val until = System.currentTimeMillis() + ACCEPT_MS
-            var found: Pair<Socket, DataInputStream>? = null
-            while (found == null) {
-                val left = (until - System.currentTimeMillis()).toInt()
+            var won: Pair<Socket, DataInputStream>? = null
+            while (won == null) {
+                val left = until - System.currentTimeMillis()
                 check(left > 0) { "no client" }
-                ss.soTimeout = left
-                val c = ss.accept()
-                found = runCatching {
+                val c = found.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                won = runCatching {
                     val inp = DataInputStream(BufferedInputStream(c.getInputStream()))
                     val challenge = ScreenWire.random(ScreenAuth.CHALLENGE)
                     c.getOutputStream().apply { write(challenge); flush() }
@@ -108,19 +144,33 @@ object ScreenServer {
                     c.soTimeout = 5000; inp.readFully(proof); c.soTimeout = 0
                     if (ScreenAuth.check(keys.key, challenge, proof)) c to inp else null
                 }.getOrNull()
-                if (found == null) { log("a connection without the key: closed"); runCatching { c.close() } }
+                if (won == null) { log("a connection without the key: closed"); runCatching { c.close() } }
             }
-            found!!
+            won!!
+        } finally {
+            done.set(true)
+            runCatching { ss.close() }
+            generateSequence { found.poll() }.forEach { runCatching { it.close() } }
         }
         lan = s
         log("client connected and proved the key")
         s.tcpNoDelay = true
+        // A roomy send buffer (about a second of video): Wi-Fi, a hotspot's above all, delivers in bursts with pauses of a
+        // few hundred ms, and a small buffer held the video back in each pause (it then fell behind every few seconds,
+        // even at 1 Mbit/s). How far the picture trails is known from what the client reports received ([InFlight]),
+        // so what waits in the socket is still counted; for a client that does not report, it is made small again.
+        runCatching { s.sendBufferSize = BIG_SEND_BUFFER }
+        // A viewer that vanished (Wi-Fi gone, phone asleep) sends no pings: its session ends, nothing goes on running.
+        s.soTimeout = ScreenWire.SILENT_MS
         val rawOut = s.getOutputStream()
 
         out = DataOutputStream(BufferedOutputStream(rawOut, 64 * 1024))
         down = GcmFrames(keys.key, keys.ivDown)
         val up = GcmFrames(keys.key, keys.ivUp)
         Thread({ commands(raw, up) }, "screen-input").apply { isDaemon = true; start() }
+        Thread({
+            while (!s.isClosed) { Thread.sleep(ScreenWire.PING_MS); runCatching { send(byteArrayOf(Down.PING)) } }
+        }, "screen-ping").apply { isDaemon = true; start() }
         // While controlled, the phone stays awake (screenrecord stops on a sleeping display); a dark display stays dark.
         Thread({
             while (!s.isClosed) {
@@ -132,6 +182,62 @@ object ScreenServer {
     }
 
     private fun send(frame: ByteArray) = synchronized(this) { down.write(out, frame) }
+
+    /** The least the bit rate is lowered to on a slow link. */
+    private const val MIN_AUTO_BIT_RATE = 1_000_000
+
+    /**
+     * How far the video may trail the phone's screen before the backlog is dropped: measured to the client (what it
+     * reports received), so a pause of the Wi-Fi passes without a restart (each restart stops the picture for a moment).
+     */
+    private const val MAX_BEHIND_NS = 1_000_000_000L
+
+    /** The same for a client that does not report (older): only the queue here counts, with a small send buffer. */
+    private const val MAX_QUEUED_NS = 400_000_000L
+
+    private const val BIG_SEND_BUFFER = 512 * 1024
+
+    /** The video frames on their way to the client. */
+    private val inFlight = InFlight()
+
+    /** After screenrecord starts, its first whole picture (large) may take this long to send before trailing counts. */
+    private const val SETTLE_NS = 1_500_000_000L
+
+    /** The end of screenrecord's stream, in video()'s queue. */
+    private val END = ByteArray(0)
+
+    /** When the video last fell behind (within 30 s): twice means the bit rate is too high for the link. */
+    private val catchUps = ArrayList<Long>()
+
+    private const val RESTORE = "/data/local/tmp/tether-screen-restore.sh"
+
+    /**
+     * The display at 60 Hz for the session: a 120 Hz phone otherwise has twice the frames to record and encode, which
+     * heats it (the picture is no smoother on the other phone over Wi-Fi). The settings changed are written to
+     * [RESTORE] first and put back at the end, or by the next session / the app's start after a crash.
+     */
+    private fun limitRefreshRate() {
+        val keys = listOf("system" to "peak_refresh_rate", "system" to "min_refresh_rate", "secure" to "refresh_rate_mode")
+        val now = keys.associateWith { (ns, k) -> sh("settings", "get", ns, k).trim() }
+        val restore = now.entries.joinToString("\n") { (key, v) ->
+            val (ns, k) = key
+            if (v.isEmpty() || v == "null") "settings delete $ns $k" else "settings put $ns $k $v"
+        }
+        runCatching { java.io.File(RESTORE).writeText(restore + "\n") }.onFailure { log("refresh rate: not changed ($it)"); return }
+        sh("settings", "put", "system", "peak_refresh_rate", "60.0")
+        if (now["system" to "min_refresh_rate"].let { it != null && it != "null" && it.isNotEmpty() }) sh("settings", "put", "system", "min_refresh_rate", "60.0")
+        // Samsung's own switch (0: standard 60 Hz).
+        if (now["secure" to "refresh_rate_mode"].let { it != null && it != "null" && it.isNotEmpty() }) sh("settings", "put", "secure", "refresh_rate_mode", "0")
+        log("refresh rate: 60 Hz for the session (was ${now.values.joinToString("/")})")
+    }
+
+    private fun restoreSettings() {
+        val f = java.io.File(RESTORE)
+        if (!f.exists()) return
+        sh("sh", RESTORE)
+        f.delete()
+        log("refresh rate: put back")
+    }
 
     private fun note(json: String) { runCatching { send(byteArrayOf(Down.NOTE) + json.toByteArray()) } }
 
@@ -249,6 +355,8 @@ object ScreenServer {
      * the client changes the quality (a new size is told first, so the client starts a new decoder).
      */
     private fun video(s: Socket) {
+        val sessionAt = System.nanoTime()
+        var smallBuffer = false
         var unlimited = true
         var empty = 0
         var sent: Pair<Int, Int>? = null
@@ -268,7 +376,64 @@ object ScreenServer {
                 "screen-record-err").apply { isDaemon = true; start() }
             log("screenrecord started (${if (unlimited) "no time limit" else "3-minute limit"})")
             var units = 0
-            NalSplitter { nal -> send(byteArrayOf(Down.VIDEO) + nal); if (units++ == 0) log("first video unit sent") }.pump(p.inputStream)
+            // screenrecord is read all the time, so it never waits on a full pipe and its encoder never queues
+            // pictures; the units wait in this queue with the time they came, and are sent from here.
+            val queue = java.util.concurrent.LinkedBlockingQueue<Pair<Long, ByteArray>>()
+            // screenrecord ended on purpose (a new bit rate or quality) closes its output under the reader: that is the
+            // end of its stream, not of the session.
+            val src = object : java.io.FilterInputStream(p.inputStream) {
+                override fun read(b: ByteArray, off: Int, len: Int) = try { super.read(b, off, len) } catch (_: java.io.IOException) { -1 }
+                override fun available() = try { super.available() } catch (_: java.io.IOException) { 0 }
+            }
+            val reader = Thread({
+                try { NalSplitter { nal -> queue.put(System.nanoTime() to nal) }.pump(src) } finally { queue.put(0L to END) }
+            }, "screen-record-read").apply { isDaemon = true; start() }
+            val startedAt = System.nanoTime()
+            // How long sending waited for the network, per 3 s: mostly waiting means the link cannot carry this bit rate.
+            var windowAt = startedAt; var waited = 0L
+            while (true) {
+                val (at, nal) = queue.take()
+                if (nal === END) break
+                val t = System.nanoTime()
+                // A client that has not reported anything after a few seconds does not (an older one): the send buffer
+                // is made small, so a backlog waits in the queue here, where its age is known.
+                if (!inFlight.reported && !smallBuffer && t - sessionAt > 4_000_000_000L) {
+                    smallBuffer = true
+                    runCatching { s.sendBufferSize = (bitRate / 8 / 10).coerceIn(16 * 1024, 64 * 1024) }
+                    log("the client does not report what it received: small send buffer")
+                }
+                val behind = maxOf(t - at, inFlight.oldest(t))
+                // Fallen behind (fast changes on a slow link): the backlog is dropped and screenrecord starts afresh with
+                // a whole picture, so the screen shown catches up with the phone instead of trailing it more and more.
+                if (behind > (if (inFlight.reported) MAX_BEHIND_NS else MAX_QUEUED_NS) && t - startedAt > SETTLE_NS) {
+                    log("behind by ${behind / 1_000_000} ms (${inFlight.waiting()} on the way): ${queue.size + 1} units dropped, picture started afresh")
+                    catchUps.removeAll { t - it > 30_000_000_000L }
+                    catchUps += t
+                    if (catchUps.size >= 2 && bitRate > MIN_AUTO_BIT_RATE) {
+                        bitRate = maxOf(MIN_AUTO_BIT_RATE, bitRate * 7 / 10)
+                        catchUps.clear()
+                        log("fell behind twice within 30 s: bit rate down to $bitRate")
+                    }
+                    runCatching { p.destroy() }
+                    break
+                }
+                send(byteArrayOf(Down.VIDEO) + nal)
+                inFlight.sent(at)
+                val now = System.nanoTime()
+                waited += now - t
+                if (units++ == 0) log("first video unit sent")
+                if (now - windowAt >= 3_000_000_000L) {
+                    if (waited * 10 > (now - windowAt) * 4 && bitRate > MIN_AUTO_BIT_RATE) {
+                        bitRate = maxOf(MIN_AUTO_BIT_RATE, bitRate * 6 / 10)
+                        log("network slow (sending waited ${waited / 1_000_000} ms of ${(now - windowAt) / 1_000_000}): bit rate down to $bitRate")
+                        runCatching { p.destroy() }
+                        break
+                    }
+                    windowAt = now; waited = 0L
+                }
+            }
+            runCatching { p.destroy() }
+            reader.join(3000)
             p.destroy()
             log("screenrecord stopped after $units units (exit ${runCatching { p.waitFor() }.getOrNull()})")
             if (units > 0) { empty = 0; continue }
@@ -313,6 +478,8 @@ object ScreenServer {
                         runCatching { record?.destroy() }
                     }
                     is Up.Pattern -> Thread({ pattern(c.dots) }, "screen-pattern").apply { isDaemon = true; start() }
+                    is Up.Got -> inFlight.received(c.units)
+                    Up.Ping -> {}
                     // Typing goes to Tether's keyboard, which writes into the focused box.
                     else -> keyboard?.let { k -> runCatching { synchronized(k) { k.writeUTF(c.encode()); k.flush() } } }
                 }

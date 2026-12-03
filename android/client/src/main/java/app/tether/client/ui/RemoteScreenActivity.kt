@@ -30,9 +30,13 @@ import android.widget.TextView
 import android.widget.Toast
 import app.tether.client.R
 import app.tether.client.ext.screenExtension
+import app.tether.client.screen.DialBack
 import app.tether.client.screen.PinStore
+import app.tether.client.screen.AutoRetry
+import app.tether.client.screen.WifiLocks
 import app.tether.client.screen.ScreenConnection
 import app.tether.client.screen.ScreenModel
+import app.tether.client.screen.bindToLocalNetwork
 import app.tether.client.screen.localNets
 import app.tether.core.screen.ScreenGeometry
 import app.tether.core.screen.ScreenWire
@@ -61,6 +65,8 @@ class RemoteScreenActivity : Activity() {
     private lateinit var pillBottom: LinearLayout
     private lateinit var catcher: KeyCatcher
     private var connection: ScreenConnection? = null
+    /** Our listening port for this request's dial-back (handed to the connection with the offer). */
+    private var dialBack: DialBack? = null
     private var realW = 0; private var realH = 0; private var videoW = 0; private var videoH = 0
     private var full = false
     private var pills = true
@@ -201,16 +207,29 @@ class RemoteScreenActivity : Activity() {
                 hidePanel()
                 subtitle.text = getString(R.string.screen_connecting)
                 app.journal.add("remote screen: asked the Android phone")
+                wifiLock.acquire()
                 val q = quality
-                if (!screenExtension.start(s, q.maxW, q.bitRate)) problem(getString(R.string.screen_err_not_connected))
+                dialBack?.close()
+                dialBack = DialBack.open()
+                val extra = dialBack?.fields(localNets(fresh = true).map { it.ip })
+                if (!screenExtension.start(s, q.maxW, q.bitRate, extra)) problem(getString(R.string.screen_err_not_connected))
                 else { main.removeCallbacks(noAnswer); main.postDelayed(noAnswer, OFFER_WAIT_MS) }
             }
         }
     }
 
+    /**
+     * Wi-Fi without power saving while the screen is shown: in power saving the phone's Wi-Fi sleeps between beacons
+     * and the video arrives in bursts, up to a few hundred ms late (worst on another phone's hotspot).
+     * Low-latency mode only holds while this screen is in front, so a high-performance lock covers the rest.
+     */
+    private val wifiLock by lazy { WifiLocks(applicationContext) }
+
     private fun stopSession() {
+        wifiLock.release()
         main.removeCallbacks(noAnswer); main.removeCallbacks(noPicture)
         connection?.close(); connection = null
+        dialBack?.close(); dialBack = null
         screenExtension.stop(screenExtension.session(app.extensions.sessions(screenExtension)))
         hideKeyboard()
     }
@@ -232,8 +251,9 @@ class RemoteScreenActivity : Activity() {
         darkSent = false
         val a = o.optJSONArray("addrs")
         val phone = (0 until (a?.length() ?: 0)).map { ScreenModel.Net(a!!.optString(it), 32) }
-        val addrs = ScreenModel.order(phone, localNets())
-        connection = ScreenConnection(addrs, o.optInt("port"), keys, video.holder.surface, object : ScreenConnection.Listener {
+        val addrs = ScreenModel.order(phone, localNets(fresh = true))
+        val back = dialBack.also { dialBack = null }
+        connection = ScreenConnection(addrs, o.optInt("port"), keys, video.holder.surface, bind = { sock, ip -> bindToLocalNetwork(this, sock, ip) }, back = back, listener = object : ScreenConnection.Listener {
             override fun onSize(realW: Int, realH: Int, w: Int, h: Int) = main.post {
                 this@RemoteScreenActivity.realW = realW; this@RemoteScreenActivity.realH = realH; videoW = w; videoH = h
                 video.holder.setFixedSize(w, h)
@@ -244,25 +264,38 @@ class RemoteScreenActivity : Activity() {
                 main.removeCallbacks(noPicture); main.postDelayed(noPicture, PICTURE_WAIT_MS)
             }.let { }
             override fun onNote(note: JSONObject) = main.post { onNoteMain(note) }.let { }
-            override fun onConnected(addr: String) = main.post { app.journal.add("remote screen: connected") }.let { }
+            override fun onConnected(addr: String) = main.post { app.journal.add("remote screen: connected ($addr)") }.let { }
             override fun onPicture() = main.post {
                 main.removeCallbacks(noPicture)
                 app.journal.add("remote screen: first picture")
             }.let { }
             override fun onFocus(type: Int, action: Int) = main.post { showKeyboard(type, action) }.let { }
             override fun onBlur() = main.post { hideKeyboard() }.let { }
+            override fun onStats(stats: ScreenConnection.Stats) { val line = "remote screen: $stats"; main.post { app.journal.add(line) } }
             override fun onEnd(error: String?) = main.post {
+                val why = connection?.lastError
                 connection = null
                 main.removeCallbacks(noPicture)
                 app.journal.add("remote screen: ended" + (error?.let { ": ${it.take(120)}" } ?: ""))
+                if (error == ScreenConnection.UNREACHABLE) app.journal.add("remote screen: last try ${why ?: "–"}; this phone's networks: " +
+                    localNets(fresh = true).joinToString { "${it.ip}/${it.prefix}" }.ifEmpty { "none" })
                 if (isFinishing || error == null) return@post
                 hideKeyboard()
-                if (error == ScreenConnection.UNREACHABLE) unreachable() else problem(getString(R.string.screen_err_ended))
+                if (error == ScreenConnection.UNREACHABLE) { unreachable(); return@post }
+                // A dropped connection (a hotspot hiccup) is taken up again by itself, a few times a minute at most.
+                if (surfaceUp && retries.take(android.os.SystemClock.elapsedRealtime())) {
+                    app.journal.add("remote screen: reconnecting by itself")
+                    subtitle.text = getString(R.string.screen_connecting)
+                    main.postDelayed({ if (connection == null && surfaceUp && !isFinishing) startSession() }, 700)
+                } else problem(getString(R.string.screen_err_ended))
             }.let { }
         }).also { it.start() }
     }
 
     private fun send(u: Up) = connection?.send(u)
+
+    /** How often the session reconnected by itself lately. */
+    private val retries = AutoRetry()
 
     /** A gesture that began on the picture is on (its moves and its end are sent even beyond the picture's edge). */
     private var touching = false

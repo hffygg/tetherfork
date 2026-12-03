@@ -20,7 +20,7 @@ import kotlin.system.exitProcess
  * `record <method> <seconds> <file.pcm>`, `tone <method> <seconds>`, `silence [on|off [mic]]`, `mode [<n> [ms]]`.
  */
 object HelperMain {
-    const val VERSION = 3   // 3: mutual challenge-response instead of a token on the wire
+    const val VERSION = 4   // 3: mutual challenge-response instead of a token on the wire; 4: SCREEN
 
     object F {
         const val HELLO = 1; const val START = 2; const val STOP = 3; const val DOWN = 4; const val UP = 5
@@ -30,6 +30,8 @@ object HelperMain {
         const val CALL = 16
         /** App → helper `{logcat?}`: call-audio diagnostics for a problem report (answers INFO `{diag: …}`, see Diag). */
         const val DIAG = 17
+        /** App → helper: start or stop the remote screen's server (see ScreenLaunch); answers INFO `{screen: …}`. */
+        const val SCREEN = 18
     }
 
     @JvmStatic
@@ -287,6 +289,10 @@ object HelperMain {
                             if (req.has("what")) Thread.sleep(1500)
                             info(JSONObject().put("net", Net.state().apply { err?.let { put("err", it) } }))
                         }, "net").start()
+                    }
+                    F.SCREEN -> {
+                        val req = Frames.json(payload)
+                        Thread({ info(JSONObject().put("screen", ScreenLaunch.handle(req))) }, "screen").start()
                     }
                     F.QUIT -> return true
                 }
