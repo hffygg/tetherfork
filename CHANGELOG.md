@@ -36,6 +36,9 @@
   how old each part is, and when the picture trails by more than 0.4 s drops the backlog and starts afresh with a whole
   picture (the bit rate is lowered when that happens twice in 30 s). The socket keeps only about 0.1 s, and the client
   shows only the newest decoded picture. The decoder's figures now reach the journal also when the screen is closed.
+  The main phone also takes Wi-Fi's high-performance lock next to the low-latency one: Android honours low latency
+  only while the screen is in front (split screen, a notification shade), and Wi-Fi power saving then delivered the
+  video in bursts.
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the
