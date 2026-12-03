@@ -275,13 +275,12 @@ class RemoteScreenActivity : Activity() {
             }.let { }
             override fun onFocus(type: Int, action: Int) = main.post { showKeyboard(type, action) }.let { }
             override fun onBlur() = main.post { hideKeyboard() }.let { }
+            override fun onStats(stats: ScreenConnection.Stats) { val line = "remote screen: $stats"; main.post { app.journal.add(line) } }
             override fun onEnd(error: String?) = main.post {
                 val why = connection?.lastError
-                val stats = connection?.stats
                 connection = null
                 main.removeCallbacks(noPicture)
                 app.journal.add("remote screen: ended" + (error?.let { ": ${it.take(120)}" } ?: ""))
-                if (stats != null && stats.inp > 0) app.journal.add("remote screen: $stats")
                 if (error == ScreenConnection.UNREACHABLE) app.journal.add("remote screen: last try ${why ?: "–"}; this phone's networks: " +
                     localNets(fresh = true).joinToString { "${it.ip}/${it.prefix}" }.ifEmpty { "none" })
                 if (isFinishing || error == null) return@post

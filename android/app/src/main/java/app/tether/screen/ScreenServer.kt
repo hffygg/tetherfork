@@ -154,10 +154,9 @@ object ScreenServer {
         lan = s
         log("client connected and proved the key")
         s.tcpNoDelay = true
-        // A bounded send buffer (about a quarter second of video, at least 64 KB so one key frame fits): on a slow link
-        // (a busy hotspot) the video waits here, not in seconds of queued frames; screenrecord then drops frames
-        // instead of the picture falling behind. Smaller would cap the throughput itself when the round trip is long.
-        runCatching { s.sendBufferSize = (bitRate / 8 / 4).coerceIn(64 * 1024, 256 * 1024) }
+        // A small send buffer (about a tenth of a second of video): what waits for a slow link waits in video()'s queue,
+        // where its age is known and a backlog is dropped, not hidden in the socket where it only adds delay.
+        runCatching { s.sendBufferSize = (bitRate / 8 / 10).coerceIn(16 * 1024, 64 * 1024) }
         // A viewer that vanished (Wi-Fi gone, phone asleep) sends no pings: its session ends, nothing goes on running.
         s.soTimeout = ScreenWire.SILENT_MS
         val rawOut = s.getOutputStream()
@@ -183,6 +182,18 @@ object ScreenServer {
 
     /** The least the bit rate is lowered to on a slow link. */
     private const val MIN_AUTO_BIT_RATE = 1_000_000
+
+    /** How far the video may trail the phone's screen before the backlog is dropped. */
+    private const val MAX_BEHIND_NS = 400_000_000L
+
+    /** After screenrecord starts, its first whole picture (large) may take this long to send before trailing counts. */
+    private const val SETTLE_NS = 1_500_000_000L
+
+    /** The end of screenrecord's stream, in video()'s queue. */
+    private val END = ByteArray(0)
+
+    /** When the video last fell behind (within 30 s): twice means the bit rate is too high for the link. */
+    private val catchUps = ArrayList<Long>()
 
     private const val RESTORE = "/data/local/tmp/tether-screen-restore.sh"
 
@@ -349,16 +360,39 @@ object ScreenServer {
                 "screen-record-err").apply { isDaemon = true; start() }
             log("screenrecord started (${if (unlimited) "no time limit" else "3-minute limit"})")
             var units = 0
-            // How long sending waited for the network, per 3 s: mostly waiting means the link cannot carry this bit rate.
-            var windowAt = System.nanoTime(); var waited = 0L
+            // screenrecord is read all the time, so it never waits on a full pipe and its encoder never queues
+            // pictures; the units wait in this queue with the time they came, and are sent from here.
+            val queue = java.util.concurrent.LinkedBlockingQueue<Pair<Long, ByteArray>>()
             // screenrecord ended on purpose (a new bit rate or quality) closes its output under the reader: that is the
             // end of its stream, not of the session.
             val src = object : java.io.FilterInputStream(p.inputStream) {
                 override fun read(b: ByteArray, off: Int, len: Int) = try { super.read(b, off, len) } catch (_: java.io.IOException) { -1 }
                 override fun available() = try { super.available() } catch (_: java.io.IOException) { 0 }
             }
-            NalSplitter { nal ->
+            val reader = Thread({
+                try { NalSplitter { nal -> queue.put(System.nanoTime() to nal) }.pump(src) } finally { queue.put(0L to END) }
+            }, "screen-record-read").apply { isDaemon = true; start() }
+            val startedAt = System.nanoTime()
+            // How long sending waited for the network, per 3 s: mostly waiting means the link cannot carry this bit rate.
+            var windowAt = startedAt; var waited = 0L
+            while (true) {
+                val (at, nal) = queue.take()
+                if (nal === END) break
                 val t = System.nanoTime()
+                // Fallen behind (fast changes on a slow link): the backlog is dropped and screenrecord starts afresh with
+                // a whole picture, so the screen shown catches up with the phone instead of trailing it more and more.
+                if (t - at > MAX_BEHIND_NS && t - startedAt > SETTLE_NS) {
+                    log("behind by ${(t - at) / 1_000_000} ms: ${queue.size + 1} units dropped, picture started afresh")
+                    catchUps.removeAll { t - it > 30_000_000_000L }
+                    catchUps += t
+                    if (catchUps.size >= 2 && bitRate > MIN_AUTO_BIT_RATE) {
+                        bitRate = maxOf(MIN_AUTO_BIT_RATE, bitRate * 7 / 10)
+                        catchUps.clear()
+                        log("fell behind twice within 30 s: bit rate down to $bitRate")
+                    }
+                    runCatching { p.destroy() }
+                    break
+                }
                 send(byteArrayOf(Down.VIDEO) + nal)
                 val now = System.nanoTime()
                 waited += now - t
@@ -368,10 +402,13 @@ object ScreenServer {
                         bitRate = maxOf(MIN_AUTO_BIT_RATE, bitRate * 6 / 10)
                         log("network slow (sending waited ${waited / 1_000_000} ms of ${(now - windowAt) / 1_000_000}): bit rate down to $bitRate")
                         runCatching { p.destroy() }
+                        break
                     }
                     windowAt = now; waited = 0L
                 }
-            }.pump(src)
+            }
+            runCatching { p.destroy() }
+            reader.join(3000)
             p.destroy()
             log("screenrecord stopped after $units units (exit ${runCatching { p.waitFor() }.getOrNull()})")
             if (units > 0) { empty = 0; continue }

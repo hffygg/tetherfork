@@ -25,7 +25,7 @@ class AutoRetryTest {
     }
 
     @Test fun decoderFiguresReadAsALine() {
-        val s = ScreenConnection.Stats().apply { inp = 120; out = 118; maxBehind = 4; waitNs = 35_000_000; dropped = 1 }
-        assertEquals("decoder: 120 units in, 118 pictures out, at most 4 behind, waited 35 ms for its input, 1 dropped", s.toString())
+        val s = ScreenConnection.Stats().apply { inp = 120; out = 118; maxBehind = 4; waitNs = 35_000_000; dropped = 1; skipped = 3 }
+        assertEquals("decoder: 120 units in, 118 pictures out, at most 4 behind, waited 35 ms for its input, 1 dropped, 3 stale pictures not shown", s.toString())
     }
 }

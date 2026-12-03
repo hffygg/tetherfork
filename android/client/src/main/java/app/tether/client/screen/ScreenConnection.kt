@@ -48,6 +48,8 @@ class ScreenConnection(
         fun onPicture() {}
         /** What a command did on the phone (Down.NOTE): `{dark, ok}` or `{pattern}`. */
         fun onNote(note: JSONObject) {}
+        /** The decoder's figures, once the connection is over (after [onEnd]), also when closed here. */
+        fun onStats(stats: Stats) {}
         /** The connection ended: null when closed here, [UNREACHABLE] when no address answered, else the reason. */
         fun onEnd(error: String?)
     }
@@ -75,9 +77,9 @@ class ScreenConnection(
     /** The decoder's figures, for the journal at the end: whether the picture fell behind here, not on the network. */
     class Stats {
         @Volatile var inp = 0L; @Volatile var out = 0L; @Volatile var maxBehind = 0L
-        @Volatile var waitNs = 0L; @Volatile var dropped = 0
+        @Volatile var waitNs = 0L; @Volatile var dropped = 0; @Volatile var skipped = 0L
         override fun toString() = "decoder: $inp units in, $out pictures out, at most ${maxBehind} behind, " +
-            "waited ${waitNs / 1_000_000} ms for its input, $dropped dropped"
+            "waited ${waitNs / 1_000_000} ms for its input, $dropped dropped, $skipped stale pictures not shown"
     }
     val stats = Stats()
 
@@ -172,15 +174,19 @@ class ScreenConnection(
                         runCatching { codec?.stop(); codec?.release() }
                         val c = decoder(w, h)
                         codec = c
-                        // Each decoded picture shown the moment it is ready, not when the next one arrives.
+                        // Each decoded picture shown the moment it is ready; when several are ready at once (the
+                        // video came in a burst) only the newest is shown, so the screen does not play out the backlog.
                         Thread({
                             val info = MediaCodec.BufferInfo()
+                            val newest = NewestPicture()
                             try {
                                 while (!closed) {
-                                    val o = c.dequeueOutputBuffer(info, 20_000)
+                                    val o = c.dequeueOutputBuffer(info, if (newest.held >= 0) 0 else 20_000)
                                     if (o >= 0) {
-                                        c.releaseOutputBuffer(o, true)
                                         stats.out++
+                                        newest.ready(o).takeIf { it >= 0 }?.let { c.releaseOutputBuffer(it, false); stats.skipped++ }
+                                    } else newest.show().takeIf { it >= 0 }?.let {
+                                        c.releaseOutputBuffer(it, true)
                                         if (!pictured) { pictured = true; listener.onPicture() }
                                     }
                                 }
@@ -213,6 +219,7 @@ class ScreenConnection(
         } finally {
             runCatching { codec?.stop() }; runCatching { codec?.release() }
             runCatching { socket?.close() }
+            if (stats.inp > 0) runCatching { listener.onStats(stats) }
         }
     }
 

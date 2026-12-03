@@ -31,6 +31,11 @@
   is now taken up again by itself (three times a minute at most) instead of asking to reconnect. The Android client's
   decoder runs at full speed (it was told nothing of the frame rate and could fall behind), a video unit is waited for
   instead of dropped when the decoder is busy, and the journal shows the decoder's figures at the end of a session.
+- Remote screen **fell further and further behind** after a while, worst with fast changes: the video queued up in
+  screenrecord's pipe and the socket and never caught up. The Android phone now reads screenrecord as it comes, knows
+  how old each part is, and when the picture trails by more than 0.4 s drops the backlog and starts afresh with a whole
+  picture (the bit rate is lowered when that happens twice in 30 s). The socket keeps only about 0.1 s, and the client
+  shows only the newest decoded picture. The decoder's figures now reach the journal also when the screen is closed.
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the
