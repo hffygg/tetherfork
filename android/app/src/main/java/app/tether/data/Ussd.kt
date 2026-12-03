@@ -3,7 +3,6 @@ package app.tether.data
 import android.content.Context
 import app.tether.TetherApp
 import app.tether.adb.Adb
-import app.tether.link.LinkLog
 import android.os.Handler
 import android.os.Looper
 import android.telephony.SubscriptionManager
@@ -134,23 +133,6 @@ object UssdScreen {
 class UssdDialer(private val app: TetherApp) {
     private val tmp = "/data/local/tmp/tether_ussd.xml"
 
-    /**
-     * Keeps the screen on while the carrier's menu waits for the client's reply: on a locked Samsung the screen went off
-     * 10 s after the menu showed, and Android cancelled the menu with it (owner's A54, 2026-12-01, `*1#`). At most
-     * [MENU_SCREEN_MS]; released as soon as the menu ends or is cancelled.
-     */
-    private var screen: android.os.PowerManager.WakeLock? = null
-
-    @Suppress("DEPRECATION")   // the only way to keep the display (not just the CPU) on from a service
-    @Synchronized private fun holdScreen(on: Boolean) {
-        screen?.let { if (it.isHeld) it.release() }
-        screen = null
-        if (!on) return
-        val pm = app.getSystemService(android.os.PowerManager::class.java)
-        screen = pm.newWakeLock(android.os.PowerManager.SCREEN_DIM_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
-            "tether:ussd-menu").apply { setReferenceCounted(false); acquire(MENU_SCREEN_MS) }
-    }
-
     /** Whether Tether's adb can drive the phone's USSD dialog now. */
     fun available(): Boolean = runCatching { Adb.get(app).ensureConnected() }.getOrDefault(false)
 
@@ -186,7 +168,6 @@ class UssdDialer(private val app: TetherApp) {
                 .placeCall(android.net.Uri.fromParts("tel", code, null), extras)
             await(null)
         } catch (t: Throwable) {
-            LinkLog.add("carrier code (dialed): failed: ${t.javaClass.simpleName}")
             JSONObject().put("ok", false).put("err", t.message ?: t.javaClass.simpleName)
         }
     }
@@ -209,10 +190,7 @@ class UssdDialer(private val app: TetherApp) {
     }
 
     /** Closes an open menu (Cancel, else Back). */
-    fun cancel() {
-        holdScreen(false)
-        runCatching { UssdScreen.centre(dumpUntil(4) { UssdScreen.centre(it, "button2") != null }, "button2")?.let(::tap) ?: sh("input keyevent KEYCODE_BACK") }
-    }
+    fun cancel() { runCatching { UssdScreen.centre(dumpUntil(4) { UssdScreen.centre(it, "button2") != null }, "button2")?.let(::tap) ?: sh("input keyevent KEYCODE_BACK") } }
 
     /** A USSD dialog still on the screen (a final answer, an error): closed with OK, else Back. */
     private fun closeOpenDialog() {
@@ -233,26 +211,13 @@ class UssdDialer(private val app: TetherApp) {
             Thread.sleep(300)
             val xml = dump()
             val text = watch.see(xml) ?: continue
-            if (UssdScreen.waitsForReply(xml)) {
-                holdScreen(true)
-                LinkLog.add("carrier code (dialed): a menu came, waiting for the reply")
-                return JSONObject().put("ok", true).put("text", text).put("session", true)
-            }
-            holdScreen(false)
-            LinkLog.add("carrier code (dialed): answer read from the screen")
+            if (UssdScreen.waitsForReply(xml)) return JSONObject().put("ok", true).put("text", text).put("session", true)
             UssdScreen.centre(xml, "button1")?.let(::tap) ?: sh("input keyevent KEYCODE_BACK")
             return JSONObject().put("ok", true).put("text", text)
         }
-        holdScreen(false)
         if (watch.last.isNotEmpty()) return JSONObject().put("ok", true).put("text", watch.last)
         runCatching { closeOpenDialog() }
-        LinkLog.add("carrier code (dialed): no answer on the screen in 25 s")
         return JSONObject().put("ok", false).put("err", "The carrier did not answer in 25 seconds")
-    }
-
-    companion object {
-        /** How long the screen is held on for one open menu (carrier menus time out sooner; this fork: 1 minute). */
-        const val MENU_SCREEN_MS = 60_000L
     }
 }
 
