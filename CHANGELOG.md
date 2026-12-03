@@ -16,6 +16,9 @@
 - Remote screen runs cooler: the SIM phone records at 60 Hz during a session (put back after), and a session whose
   other phone vanished (left the Wi-Fi, fell asleep) ends within 20 s instead of keeping the SIM phone awake and
   recording. Both apps look up their network addresses at most every 10 s instead of on every status update.
+- Remote screen over the SIM phone's **hotspot**: the main phone now connects through the hotspot itself. While the
+  hotspot had no internet (the SIM phone's mobile data off), Android sent the connection over mobile data instead,
+  and the SIM phone "could not be found".
 - Android client: the Link tab's **Network** page has a **Refresh** button, and asks again by itself (every 10 s) after
   an answer like "helper did not answer", instead of keeping that answer until a switch is flipped.
 - Android client: **text notifications show a message-bubble icon** in the status bar and the notification shade

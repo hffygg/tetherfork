@@ -26,3 +26,20 @@ private fun lookUp(): List<ScreenModel.Net> = runCatching {
 }.getOrDefault(emptyList())
 
 private val MOBILE = listOf("rmnet", "ccmni", "r_rmnet", "v4-", "clat", "dummy", "seth", "pdp", "rev_rmnet", "ifb", "sit", "ip6tnl", "p2p")
+
+/**
+ * Ties [socket] to the network [ip] is on (the Wi-Fi or hotspot both phones share). Without it Android sends the
+ * connection over its default network, which is mobile data while that Wi-Fi has no internet (the Android phone's
+ * hotspot with its mobile data off): the phone on the hotspot could not be reached. No match: left as it is.
+ */
+fun bindToLocalNetwork(context: android.content.Context, socket: java.net.Socket, ip: String) {
+    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+    val target = ScreenModel.Net(ip, 32)
+    @Suppress("DEPRECATION") val networks = cm.allNetworks
+    val net = networks.firstOrNull { n ->
+        cm.getLinkProperties(n)?.linkAddresses.orEmpty().any { la ->
+            (la.address as? Inet4Address)?.hostAddress?.let { ScreenModel.sameNetwork(ScreenModel.Net(it, la.prefixLength), target) } == true
+        }
+    } ?: return
+    runCatching { net.bindSocket(socket) }
+}

@@ -33,6 +33,7 @@ import app.tether.client.ext.screenExtension
 import app.tether.client.screen.PinStore
 import app.tether.client.screen.ScreenConnection
 import app.tether.client.screen.ScreenModel
+import app.tether.client.screen.bindToLocalNetwork
 import app.tether.client.screen.localNets
 import app.tether.core.screen.ScreenGeometry
 import app.tether.core.screen.ScreenWire
@@ -233,7 +234,7 @@ class RemoteScreenActivity : Activity() {
         val a = o.optJSONArray("addrs")
         val phone = (0 until (a?.length() ?: 0)).map { ScreenModel.Net(a!!.optString(it), 32) }
         val addrs = ScreenModel.order(phone, localNets(fresh = true))
-        connection = ScreenConnection(addrs, o.optInt("port"), keys, video.holder.surface, object : ScreenConnection.Listener {
+        connection = ScreenConnection(addrs, o.optInt("port"), keys, video.holder.surface, bind = { sock, ip -> bindToLocalNetwork(this, sock, ip) }, listener = object : ScreenConnection.Listener {
             override fun onSize(realW: Int, realH: Int, w: Int, h: Int) = main.post {
                 this@RemoteScreenActivity.realW = realW; this@RemoteScreenActivity.realH = realH; videoW = w; videoH = h
                 video.holder.setFixedSize(w, h)

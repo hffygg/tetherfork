@@ -31,6 +31,8 @@ class ScreenConnection(
     private val keys: ScreenKeys,
     private val surface: Surface,
     private val listener: Listener,
+    /** Ties a socket to the network that has [String] (the address) on it, before it connects; see [LocalNets]. */
+    private val bind: (Socket, String) -> Unit = { _, _ -> },
 ) {
     interface Listener {
         /** The phone's screen [realW]×[realH], the video [w]×[h]. */
@@ -78,7 +80,7 @@ class ScreenConnection(
                 if (closed) return null
                 // The address outside apply: inside it, `port` would be the unconnected Socket's own (0).
                 val target = InetSocketAddress(a, port)
-                val s = runCatching { Socket().apply { connect(target, 2500); tcpNoDelay = true } }.getOrNull()
+                val s = runCatching { Socket().also { bind(it, a) }.apply { connect(target, 2500); tcpNoDelay = true } }.getOrNull()
                 if (s != null) { listener.onConnected(a); return s }
             }
             Thread.sleep(400)
