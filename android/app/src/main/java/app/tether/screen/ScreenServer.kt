@@ -154,6 +154,9 @@ object ScreenServer {
         lan = s
         log("client connected and proved the key")
         s.tcpNoDelay = true
+        // A small send buffer (about 0.2 s of video): on a slow link (a busy hotspot) the video waits here, not in
+        // seconds of queued frames; screenrecord then drops frames instead of the picture falling behind.
+        runCatching { s.sendBufferSize = (bitRate / 8 / 5).coerceIn(32 * 1024, 256 * 1024) }
         // A viewer that vanished (Wi-Fi gone, phone asleep) sends no pings: its session ends, nothing goes on running.
         s.soTimeout = ScreenWire.SILENT_MS
         val rawOut = s.getOutputStream()
@@ -176,6 +179,9 @@ object ScreenServer {
     }
 
     private fun send(frame: ByteArray) = synchronized(this) { down.write(out, frame) }
+
+    /** The least the bit rate is lowered to on a slow link. */
+    private const val MIN_AUTO_BIT_RATE = 1_000_000
 
     private const val RESTORE = "/data/local/tmp/tether-screen-restore.sh"
 
@@ -342,7 +348,23 @@ object ScreenServer {
                 "screen-record-err").apply { isDaemon = true; start() }
             log("screenrecord started (${if (unlimited) "no time limit" else "3-minute limit"})")
             var units = 0
-            NalSplitter { nal -> send(byteArrayOf(Down.VIDEO) + nal); if (units++ == 0) log("first video unit sent") }.pump(p.inputStream)
+            // How long sending waited for the network, per 3 s: mostly waiting means the link cannot carry this bit rate.
+            var windowAt = System.nanoTime(); var waited = 0L
+            NalSplitter { nal ->
+                val t = System.nanoTime()
+                send(byteArrayOf(Down.VIDEO) + nal)
+                val now = System.nanoTime()
+                waited += now - t
+                if (units++ == 0) log("first video unit sent")
+                if (now - windowAt >= 3_000_000_000L) {
+                    if (waited * 10 > (now - windowAt) * 4 && bitRate > MIN_AUTO_BIT_RATE) {
+                        bitRate = maxOf(MIN_AUTO_BIT_RATE, bitRate * 6 / 10)
+                        log("network slow (sending waited ${waited / 1_000_000} ms of ${(now - windowAt) / 1_000_000}): bit rate down to $bitRate")
+                        runCatching { p.destroy() }
+                    }
+                    windowAt = now; waited = 0L
+                }
+            }.pump(p.inputStream)
             p.destroy()
             log("screenrecord stopped after $units units (exit ${runCatching { p.waitFor() }.getOrNull()})")
             if (units > 0) { empty = 0; continue }

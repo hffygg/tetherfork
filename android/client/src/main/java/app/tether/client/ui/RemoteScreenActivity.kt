@@ -205,6 +205,7 @@ class RemoteScreenActivity : Activity() {
                 hidePanel()
                 subtitle.text = getString(R.string.screen_connecting)
                 app.journal.add("remote screen: asked the Android phone")
+                runCatching { wifiLock?.acquire() }
                 val q = quality
                 dialBack?.close()
                 dialBack = DialBack.open()
@@ -215,7 +216,20 @@ class RemoteScreenActivity : Activity() {
         }
     }
 
+    /**
+     * Wi-Fi without power saving while the screen is shown: in power saving the phone's Wi-Fi sleeps between beacons
+     * and the video arrives in bursts, up to a few hundred ms late (worst on another phone's hotspot).
+     */
+    private val wifiLock by lazy {
+        runCatching {
+            (applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager)
+                .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "tether:screen")
+                .apply { setReferenceCounted(false) }
+        }.getOrNull()
+    }
+
     private fun stopSession() {
+        runCatching { wifiLock?.release() }
         main.removeCallbacks(noAnswer); main.removeCallbacks(noPicture)
         connection?.close(); connection = null
         dialBack?.close(); dialBack = null

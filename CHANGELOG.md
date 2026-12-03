@@ -23,6 +23,9 @@
   hotspot still does not let the main phone's connection in, the SIM phone's server now also connects out to the main
   phone (dial-back), and either one that answers first is used. When neither does, the journal says why. Both apps
   need updating for the dial-back.
+- Remote screen **lag** on a slow link (another phone's hotspot): the Android phone keeps only about 0.2 s of video
+  waiting to be sent (it used to queue seconds of it), and lowers the bit rate by itself (down to 1 Mbit/s) when the
+  network cannot carry it. The Android client keeps its Wi-Fi out of power saving while the remote screen is open.
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the
