@@ -91,7 +91,7 @@ class Updater private constructor(private val ctx: Context, private val apkPrefi
             val next = try {
                 val json = JSONObject(Net.text(Release.LATEST_URL, "application/vnd.github+json"))
                 prefs.edit().putLong(KEY_LAST, System.currentTimeMillis()).apply()
-                Release.fromLatest(json, apkPrefix, Verify.installedCode(ctx))?.let { State.Available(it) } ?: State.UpToDate
+                Release.fromLatest(json, apkPrefix, Verify.installedVersion(ctx))?.let { State.Available(it) } ?: State.UpToDate
             } catch (e: UpdateError) {
                 State.Failed(e.kind)
             } catch (_: Exception) {

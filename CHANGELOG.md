@@ -4,10 +4,15 @@
 
 - **Merged the original project's 1.3.3** (its Android parts; see "Original project 1.3.3" below). On the SIM phone: a
   dead Bluetooth L2CAP listener is reopened until it works, GATT pieces are capped at 512 bytes (a longer one crashed
-  the app), dialed carrier codes are faster and keep the screen on while a menu waits for your reply (**1 minute** in
-  this fork, 2 in the original), and a phone with no way to put the client's voice into a call tells the client not to
+  the app), and a phone with no way to put the client's voice into a call tells the client not to
   send its microphone (phones whose inject method opens, like the A54, are unchanged). On the main phone: Tether's
-  calls appear in Android's call log (11+), and a **Read all** button in Messages.
+  calls appear in Android's call log (11+), and a **Read all** button in Messages. Carrier codes (USSD) stay exactly as
+  in 1.5.0: the original's changes to them are not taken.
+- **Any version from 1.5.0 on installs over any other, an older one too**, keeping the pairing and settings: every
+  release from 1.5.0 on has the same Android versionCode, and the in-app update check compares version names. If a
+  release goes wrong, install the last good one's APKs over it until a fix is out (docs/RELEASING.md, "Going back to an
+  earlier version"). The branch `1.5.0` keeps 1.5.0's code as a reference. Updating from 1.5.0 to 1.5.1 needs one
+  install by hand (1.5.0's own updater still compares versionCodes).
 
 ## 1.5.0 — 2026-12-03
 

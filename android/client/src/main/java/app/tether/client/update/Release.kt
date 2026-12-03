@@ -1,5 +1,6 @@
 package app.tether.client.update
 
+import app.tether.core.Versions
 import org.json.JSONObject
 
 /**
@@ -21,25 +22,21 @@ class Release(val version: String, val versionCode: Long, val apkName: String, v
         private const val MAX_APK_BYTES = 200L * 1024 * 1024
         private val STABLE_TAG = Regex("""v(\d{1,4})\.(\d{1,2})\.(\d{1,2})""")
 
-        /**
-         * The same versionCode as android/app/build.gradle.kts gives a stable VERSION: major*1000000 + minor*10000 +
-         * patch*100 + 99 (a pre-release takes its number in place of 99, so a stable release updates its RCs).
-         */
-        fun stableCode(tag: String): Long? = STABLE_TAG.matchEntire(tag)?.destructured?.let { (ma, mi, pa) ->
-            ma.toLong() * 1_000_000 + mi.toLong() * 10_000 + pa.toLong() * 100 + 99
-        }
+        /** The version of a stable release tag ("v1.5.1" → "1.5.1"), null for any other tag. */
+        fun stableVersion(tag: String): String? = if (STABLE_TAG.matches(tag)) tag.removePrefix("v") else null
 
         /**
-         * The release in GitHub's `releases/latest` answer when it is newer than [installedCode], null when this app is
-         * up to date. Throws [UpdateError] (NO_APK) when the release is not a stable one with this app's APK and
+         * The release in GitHub's `releases/latest` answer when its version is newer than [installedVersion] (the installed
+         * app's versionName; by name, as every release from 1.5.0 on has the same versionCode, [Versions]), null when this
+         * app is up to date. Throws [UpdateError] (NO_APK) when the release is not a stable one with this app's APK and
          * SHA256SUMS: never guess another file.
          */
-        fun fromLatest(latest: JSONObject, apkPrefix: String, installedCode: Long): Release? {
+        fun fromLatest(latest: JSONObject, apkPrefix: String, installedVersion: String?): Release? {
             val tag = latest.optString("tag_name")
-            val code = stableCode(tag) ?: throw UpdateError(UpdateError.Kind.NO_APK)
+            val version = stableVersion(tag) ?: throw UpdateError(UpdateError.Kind.NO_APK)
+            val code = Versions.code(version) ?: throw UpdateError(UpdateError.Kind.NO_APK)
             if (latest.optBoolean("draft") || latest.optBoolean("prerelease")) throw UpdateError(UpdateError.Kind.NO_APK)
-            if (code <= installedCode) return null
-            val version = tag.removePrefix("v")
+            if (!Versions.newer(version, installedVersion)) return null
             val names = listOf("$apkPrefix-$version.apk", "$apkPrefix-$version-test-signed.apk")
             val assets = latest.optJSONArray("assets") ?: throw UpdateError(UpdateError.Kind.NO_APK)
             var apk: JSONObject? = null
