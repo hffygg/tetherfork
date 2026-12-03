@@ -39,6 +39,11 @@
   The main phone also takes Wi-Fi's high-performance lock next to the low-latency one: Android honours low latency
   only while the screen is in front (split screen, a notification shade), and Wi-Fi power saving then delivered the
   video in bursts.
+- Remote screen **stuttered on a hotspot**: the catch-up above fired every few seconds, even at 1 Mbit/s, and each
+  one stopped the picture for a moment. Its send buffer was too small for Wi-Fi, which delivers in bursts with pauses of
+  a few hundred ms. The buffer now holds about a second, and the main phone reports about ten times a second how many
+  frames arrived, so the Android phone still knows how far the picture trails (also what waits in the network) and
+  starts afresh only past 1 s. An older main phone that does not report gets the small buffer and the old rule.
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the

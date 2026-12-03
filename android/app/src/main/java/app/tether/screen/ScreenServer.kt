@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import app.tether.core.screen.Down
 import app.tether.core.screen.GcmFrames
+import app.tether.core.screen.InFlight
 import app.tether.core.screen.NalSplitter
 import app.tether.core.screen.ScreenAuth
 import app.tether.core.screen.ScreenGeometry
@@ -154,9 +155,11 @@ object ScreenServer {
         lan = s
         log("client connected and proved the key")
         s.tcpNoDelay = true
-        // A small send buffer (about a tenth of a second of video): what waits for a slow link waits in video()'s queue,
-        // where its age is known and a backlog is dropped, not hidden in the socket where it only adds delay.
-        runCatching { s.sendBufferSize = (bitRate / 8 / 10).coerceIn(16 * 1024, 64 * 1024) }
+        // A roomy send buffer (about a second of video): Wi-Fi, a hotspot's above all, delivers in bursts with pauses of a
+        // few hundred ms, and a small buffer held the video back in each pause (it then fell behind every few seconds,
+        // even at 1 Mbit/s). How far the picture trails is known from what the client reports received ([InFlight]),
+        // so what waits in the socket is still counted; for a client that does not report, it is made small again.
+        runCatching { s.sendBufferSize = BIG_SEND_BUFFER }
         // A viewer that vanished (Wi-Fi gone, phone asleep) sends no pings: its session ends, nothing goes on running.
         s.soTimeout = ScreenWire.SILENT_MS
         val rawOut = s.getOutputStream()
@@ -183,8 +186,19 @@ object ScreenServer {
     /** The least the bit rate is lowered to on a slow link. */
     private const val MIN_AUTO_BIT_RATE = 1_000_000
 
-    /** How far the video may trail the phone's screen before the backlog is dropped. */
-    private const val MAX_BEHIND_NS = 400_000_000L
+    /**
+     * How far the video may trail the phone's screen before the backlog is dropped: measured to the client (what it
+     * reports received), so a pause of the Wi-Fi passes without a restart (each restart stops the picture for a moment).
+     */
+    private const val MAX_BEHIND_NS = 1_000_000_000L
+
+    /** The same for a client that does not report (older): only the queue here counts, with a small send buffer. */
+    private const val MAX_QUEUED_NS = 400_000_000L
+
+    private const val BIG_SEND_BUFFER = 512 * 1024
+
+    /** The video frames on their way to the client. */
+    private val inFlight = InFlight()
 
     /** After screenrecord starts, its first whole picture (large) may take this long to send before trailing counts. */
     private const val SETTLE_NS = 1_500_000_000L
@@ -341,6 +355,8 @@ object ScreenServer {
      * the client changes the quality (a new size is told first, so the client starts a new decoder).
      */
     private fun video(s: Socket) {
+        val sessionAt = System.nanoTime()
+        var smallBuffer = false
         var unlimited = true
         var empty = 0
         var sent: Pair<Int, Int>? = null
@@ -379,10 +395,18 @@ object ScreenServer {
                 val (at, nal) = queue.take()
                 if (nal === END) break
                 val t = System.nanoTime()
+                // A client that has not reported anything after a few seconds does not (an older one): the send buffer
+                // is made small, so a backlog waits in the queue here, where its age is known.
+                if (!inFlight.reported && !smallBuffer && t - sessionAt > 4_000_000_000L) {
+                    smallBuffer = true
+                    runCatching { s.sendBufferSize = (bitRate / 8 / 10).coerceIn(16 * 1024, 64 * 1024) }
+                    log("the client does not report what it received: small send buffer")
+                }
+                val behind = maxOf(t - at, inFlight.oldest(t))
                 // Fallen behind (fast changes on a slow link): the backlog is dropped and screenrecord starts afresh with
                 // a whole picture, so the screen shown catches up with the phone instead of trailing it more and more.
-                if (t - at > MAX_BEHIND_NS && t - startedAt > SETTLE_NS) {
-                    log("behind by ${(t - at) / 1_000_000} ms: ${queue.size + 1} units dropped, picture started afresh")
+                if (behind > (if (inFlight.reported) MAX_BEHIND_NS else MAX_QUEUED_NS) && t - startedAt > SETTLE_NS) {
+                    log("behind by ${behind / 1_000_000} ms (${inFlight.waiting()} on the way): ${queue.size + 1} units dropped, picture started afresh")
                     catchUps.removeAll { t - it > 30_000_000_000L }
                     catchUps += t
                     if (catchUps.size >= 2 && bitRate > MIN_AUTO_BIT_RATE) {
@@ -394,6 +418,7 @@ object ScreenServer {
                     break
                 }
                 send(byteArrayOf(Down.VIDEO) + nal)
+                inFlight.sent(at)
                 val now = System.nanoTime()
                 waited += now - t
                 if (units++ == 0) log("first video unit sent")
@@ -453,6 +478,7 @@ object ScreenServer {
                         runCatching { record?.destroy() }
                     }
                     is Up.Pattern -> Thread({ pattern(c.dots) }, "screen-pattern").apply { isDaemon = true; start() }
+                    is Up.Got -> inFlight.received(c.units)
                     Up.Ping -> {}
                     // Typing goes to Tether's keyboard, which writes into the focused box.
                     else -> keyboard?.let { k -> runCatching { synchronized(k) { k.writeUTF(c.encode()); k.flush() } } }

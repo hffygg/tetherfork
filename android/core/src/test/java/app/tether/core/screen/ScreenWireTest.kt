@@ -128,6 +128,30 @@ class ScreenWireTest {
         assertNull("no dot 0", Up.parse("g 01234"))
     }
 
+    @Test fun theReceivedCountRoundTripsAndANegativeOneIsRefused() {
+        assertEquals(Up.Got(1234), Up.parse(Up.Got(1234).encode()))
+        assertNull(Up.parse("r -1"))
+        assertNull(Up.parse("r x"))
+    }
+
+    @Test fun inFlightTellsHowLongTheOldestFrameNotYetReceivedHasBeenOnItsWay() {
+        val f = InFlight(cap = 3)
+        f.sent(100); f.sent(200); f.sent(300)
+        assertEquals("a client that never reports: nothing known", 0, f.oldest(1_000))
+        f.received(1)
+        assertTrue(f.reported)
+        assertEquals(2, f.waiting())
+        assertEquals(800, f.oldest(1_000))
+        f.received(3)
+        assertEquals("all received", 0, f.oldest(1_000))
+        f.sent(400); f.sent(500); f.sent(600); f.sent(700)
+        assertEquals("at most cap kept", 3, f.waiting())
+        f.received(6)
+        assertEquals(300, f.oldest(1_000))
+        f.received(99)
+        assertEquals(0, f.waiting())
+    }
+
     @Test fun touchesCarryTheFingersTimingAndOldOnesStillParse() {
         assertEquals(Up.Touch('m', 10, 20, 135), Up.parse(Up.Touch('m', 10, 20, 135).encode()))
         assertEquals(Up.Touch('d', 10, 20), Up.parse("d 10 20"))

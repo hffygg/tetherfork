@@ -159,7 +159,8 @@ object Down {
  * a long press; typing into the focused text box: `t text` insert, `c text` composing text, `f` finish composing,
  * `x before after` delete around the cursor, `a` the box's action (Go, Send, Done…); `p 1` / `p 0` the phone's display
  * dark / lit (the picture goes on), `q width bitrate` the picture's quality, `g dots` unlock with a pattern (the dots 1-9,
- * row by row from the top left).
+ * row by row from the top left), `r n` how many video frames have arrived so far (sent about ten times a second, so
+ * the phone knows how far the picture shown trails its screen, also what still waits in the network).
  */
 sealed class Up {
     /** [t]: ms since the gesture's down on the client's clock (the finger's real timing), -1 when not known. */
@@ -173,6 +174,8 @@ sealed class Up {
     data class Dark(val on: Boolean) : Up()
     data class Quality(val maxW: Int, val bitRate: Int) : Up()
     data class Pattern(val dots: String) : Up()
+    /** How many [Down.VIDEO] frames the client has received in this session. */
+    data class Got(val units: Long) : Up()
     /** Nothing: sent every [ScreenWire.PING_MS] so the phone can tell an idle viewer from one that is gone. */
     object Ping : Up()
 
@@ -187,6 +190,7 @@ sealed class Up {
         is Dark -> "p ${if (on) 1 else 0}"
         is Quality -> "q $maxW $bitRate"
         is Pattern -> "g $dots"
+        is Got -> "r $units"
         Ping -> "z"
     }
 
@@ -212,6 +216,7 @@ sealed class Up {
                 'q' -> ints(2)?.let { (w, r) -> if (w in 360..2160 && r in 500_000..20_000_000) Quality(w, r) else null }
                 'g' -> Pattern(a).takeIf { ScreenGeometry.validPattern(a) }
                 'z' -> Ping.takeIf { s.length == 1 }
+                'r' -> a.toLongOrNull()?.takeIf { it >= 0 }?.let(::Got)
                 else -> null
             }
         }
@@ -328,4 +333,35 @@ object ScreenGeometry {
         if (px < 0 || py < 0 || px >= realW || py >= realH) return null
         return px.toInt() to py.toInt()
     }
+}
+
+/**
+ * The video frames sent and not yet reported received ([Up.Got]), with when each came from the screen: the oldest one's
+ * age is how far the picture shown trails the phone, whatever waits in the socket or the network. Until the client
+ * reports (an older client never does) it says nothing. Thread-safe; it keeps at most [cap] frames.
+ */
+class InFlight(private val cap: Int = 4096) {
+    private val at = ArrayDeque<Long>()
+    private var sent = 0L
+
+    /** Whether the client reports what it received. */
+    @Volatile var reported = false
+        private set
+
+    @Synchronized fun sent(capturedAt: Long) {
+        at.addLast(capturedAt); sent++
+        if (at.size > cap) at.removeFirst()
+    }
+
+    /** The client has received [units] frames in all. */
+    @Synchronized fun received(units: Long) {
+        reported = true
+        var n = units - (sent - at.size)
+        while (n-- > 0 && at.isNotEmpty()) at.removeFirst()
+    }
+
+    @Synchronized fun waiting(): Int = at.size
+
+    /** How long the oldest frame not yet received has been on its way (ns, against [now]); 0 when none or not reported. */
+    @Synchronized fun oldest(now: Long): Long = if (!reported) 0 else at.firstOrNull()?.let { now - it } ?: 0
 }

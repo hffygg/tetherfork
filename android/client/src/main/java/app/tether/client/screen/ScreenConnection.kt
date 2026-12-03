@@ -58,6 +58,8 @@ class ScreenConnection(
     @Volatile private var socket: Socket? = null
     @Volatile private var out: DataOutputStream? = null
     @Volatile private var up: GcmFrames? = null
+    /** Video frames received in this session. */
+    @Volatile private var got = 0L
     @Volatile private var closed = false
 
     fun start() = Thread({ run() }, "screen-connection").apply { isDaemon = true; start() }
@@ -165,8 +167,19 @@ class ScreenConnection(
                 .apply { isDaemon = true; start() }
             val down = GcmFrames(keys.key, keys.ivDown)
             var pictured = false
+            // What arrived, told to the phone about ten times a second (also the last frames before the screen goes
+            // still): it knows how far the picture trails, including what still waits in the network.
+            Thread({
+                var told = 0L
+                while (!closed && !s.isClosed) {
+                    Thread.sleep(REPORT_MS)
+                    val n = got
+                    if (n != told) { told = n; send(Up.Got(n)) }
+                }
+            }, "screen-report").apply { isDaemon = true; start() }
             while (!closed) {
                 val f = down.read(inp)
+                if (f.firstOrNull() == Down.VIDEO) got++
                 when (f.firstOrNull()) {
                     Down.SIZE -> {
                         val (rw, rh, w, h) = Down.readSize(f).toList()
@@ -227,6 +240,7 @@ class ScreenConnection(
         const val UNREACHABLE = "unreachable"
         const val CONNECT_MS = 10_000L
         private const val INPUT_WAIT_NS = 1_000_000_000L
+        private const val REPORT_MS = 100L
 
         /** An offer's keys, or null when it is not one. */
         fun keysOf(o: JSONObject): ScreenKeys? = runCatching {
