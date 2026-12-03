@@ -44,6 +44,10 @@
   a few hundred ms. The buffer now holds about a second, and the main phone reports about ten times a second how many
   frames arrived, so the Android phone still knows how far the picture trails (also what waits in the network) and
   starts afresh only past 1 s. An older main phone that does not report gets the small buffer and the old rule.
+- Remote screen **Unlock with a password** did nothing: the screen woke and the swipe showed the password box, but
+  the password went to Tether's keyboard, which a Samsung lock screen does not use, and the phone went dark again. The
+  Android phone now types it as key presses (as a hardware keyboard would) and presses Enter. PINs already worked this
+  way. Both apps need updating.
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the

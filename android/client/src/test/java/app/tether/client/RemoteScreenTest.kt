@@ -119,7 +119,7 @@ class RemoteScreenTest {
         assertEquals(listOf(KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_ENTER),
             steps.drop(11).map { (it as Up.Key).code })
         val pw = ScreenModel.unlock("pass word", 1000, 2000).map { it.first }
-        assertEquals(listOf(Up.Text("pass word"), Up.Action), pw.drop(11))
+        assertEquals(listOf(Up.Password("pass word")), pw.drop(11))
         assertEquals("no secret: only wake and swipe", 11, ScreenModel.unlock("", 1000, 2000).size)
     }
 

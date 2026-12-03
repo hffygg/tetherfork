@@ -322,6 +322,35 @@ object ScreenServer {
         note("""{"pattern":"drawn"}""")
     }
 
+    /**
+     * Types a lock screen's password as key presses, as a hardware keyboard would, then Enter. Not through Tether's
+     * keyboard: a Samsung lock screen uses only its own keyboard, so text sent to Tether's never reached the box (the
+     * screen woke, the swipe showed the password box, nothing was typed and it went dark again). A character no key
+     * makes (another script) goes through Tether's keyboard as before. Runs on the command thread, so what the client
+     * sends next waits until the password is in.
+     */
+    private fun password(text: String) {
+        val map = runCatching { android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) }.getOrNull()
+        var byKeys = 0; var byKeyboard = 0
+        for (ch in text) {
+            val events = map?.getEvents(charArrayOf(ch))
+            if (events.isNullOrEmpty()) {
+                keyboard?.let { k -> runCatching { synchronized(k) { k.writeUTF(Up.Text(ch.toString()).encode()); k.flush() } } }
+                byKeyboard++
+            } else {
+                for (e in events) {
+                    val now = SystemClock.uptimeMillis()
+                    inject(KeyEvent(now, now, e.action, e.keyCode, 0, e.metaState, -1, 0, 0, InputDevice.SOURCE_KEYBOARD))
+                }
+                byKeys++
+            }
+            Thread.sleep(40)
+        }
+        Thread.sleep(150)
+        key(KeyEvent.KEYCODE_ENTER, false)
+        log("password: ${text.length} characters typed (${byKeys} as keys, $byKeyboard through the keyboard), Enter")
+    }
+
     /** The lock screen's pattern view (LockPatternView), from a dump of the screen's layout; null when there is none. */
     private fun findPatternGrid(): IntArray? {
         repeat(2) {
@@ -478,6 +507,7 @@ object ScreenServer {
                         runCatching { record?.destroy() }
                     }
                     is Up.Pattern -> Thread({ pattern(c.dots) }, "screen-pattern").apply { isDaemon = true; start() }
+                    is Up.Password -> password(c.text)
                     is Up.Got -> inFlight.received(c.units)
                     Up.Ping -> {}
                     // Typing goes to Tether's keyboard, which writes into the focused box.
