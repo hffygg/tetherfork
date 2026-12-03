@@ -11,6 +11,12 @@ class ScreenLaunchTest {
 
     @Test fun theServersArgumentsPass() = assertTrue(ScreenLaunch.valid(good))
 
+    @Test fun dialBackArgumentsPass() {
+        assertTrue(ScreenLaunch.valid(good + listOf("192.168.43.20,10.0.0.5", "41000", "ab".repeat(16))))
+        assertFalse("not addresses", ScreenLaunch.valid(good + listOf("a.b;c", "41000", "ab".repeat(16))))
+        assertFalse("two extra", ScreenLaunch.valid(good + listOf("192.168.43.20", "41000")))
+    }
+
     @Test fun anythingElseIsRefused() {
         assertFalse("too few", ScreenLaunch.valid(good.dropLast(1)))
         assertFalse("too many", ScreenLaunch.valid(good + "x"))

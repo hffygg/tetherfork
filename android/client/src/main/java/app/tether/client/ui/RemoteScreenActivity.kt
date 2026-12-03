@@ -30,6 +30,7 @@ import android.widget.TextView
 import android.widget.Toast
 import app.tether.client.R
 import app.tether.client.ext.screenExtension
+import app.tether.client.screen.DialBack
 import app.tether.client.screen.PinStore
 import app.tether.client.screen.ScreenConnection
 import app.tether.client.screen.ScreenModel
@@ -62,6 +63,8 @@ class RemoteScreenActivity : Activity() {
     private lateinit var pillBottom: LinearLayout
     private lateinit var catcher: KeyCatcher
     private var connection: ScreenConnection? = null
+    /** Our listening port for this request's dial-back (handed to the connection with the offer). */
+    private var dialBack: DialBack? = null
     private var realW = 0; private var realH = 0; private var videoW = 0; private var videoH = 0
     private var full = false
     private var pills = true
@@ -203,7 +206,10 @@ class RemoteScreenActivity : Activity() {
                 subtitle.text = getString(R.string.screen_connecting)
                 app.journal.add("remote screen: asked the Android phone")
                 val q = quality
-                if (!screenExtension.start(s, q.maxW, q.bitRate)) problem(getString(R.string.screen_err_not_connected))
+                dialBack?.close()
+                dialBack = DialBack.open()
+                val extra = dialBack?.fields(localNets(fresh = true).map { it.ip })
+                if (!screenExtension.start(s, q.maxW, q.bitRate, extra)) problem(getString(R.string.screen_err_not_connected))
                 else { main.removeCallbacks(noAnswer); main.postDelayed(noAnswer, OFFER_WAIT_MS) }
             }
         }
@@ -212,6 +218,7 @@ class RemoteScreenActivity : Activity() {
     private fun stopSession() {
         main.removeCallbacks(noAnswer); main.removeCallbacks(noPicture)
         connection?.close(); connection = null
+        dialBack?.close(); dialBack = null
         screenExtension.stop(screenExtension.session(app.extensions.sessions(screenExtension)))
         hideKeyboard()
     }
@@ -234,7 +241,8 @@ class RemoteScreenActivity : Activity() {
         val a = o.optJSONArray("addrs")
         val phone = (0 until (a?.length() ?: 0)).map { ScreenModel.Net(a!!.optString(it), 32) }
         val addrs = ScreenModel.order(phone, localNets(fresh = true))
-        connection = ScreenConnection(addrs, o.optInt("port"), keys, video.holder.surface, bind = { sock, ip -> bindToLocalNetwork(this, sock, ip) }, listener = object : ScreenConnection.Listener {
+        val back = dialBack.also { dialBack = null }
+        connection = ScreenConnection(addrs, o.optInt("port"), keys, video.holder.surface, bind = { sock, ip -> bindToLocalNetwork(this, sock, ip) }, back = back, listener = object : ScreenConnection.Listener {
             override fun onSize(realW: Int, realH: Int, w: Int, h: Int) = main.post {
                 this@RemoteScreenActivity.realW = realW; this@RemoteScreenActivity.realH = realH; videoW = w; videoH = h
                 video.holder.setFixedSize(w, h)
@@ -245,7 +253,7 @@ class RemoteScreenActivity : Activity() {
                 main.removeCallbacks(noPicture); main.postDelayed(noPicture, PICTURE_WAIT_MS)
             }.let { }
             override fun onNote(note: JSONObject) = main.post { onNoteMain(note) }.let { }
-            override fun onConnected(addr: String) = main.post { app.journal.add("remote screen: connected") }.let { }
+            override fun onConnected(addr: String) = main.post { app.journal.add("remote screen: connected ($addr)") }.let { }
             override fun onPicture() = main.post {
                 main.removeCallbacks(noPicture)
                 app.journal.add("remote screen: first picture")
@@ -253,9 +261,12 @@ class RemoteScreenActivity : Activity() {
             override fun onFocus(type: Int, action: Int) = main.post { showKeyboard(type, action) }.let { }
             override fun onBlur() = main.post { hideKeyboard() }.let { }
             override fun onEnd(error: String?) = main.post {
+                val why = connection?.lastError
                 connection = null
                 main.removeCallbacks(noPicture)
                 app.journal.add("remote screen: ended" + (error?.let { ": ${it.take(120)}" } ?: ""))
+                if (error == ScreenConnection.UNREACHABLE) app.journal.add("remote screen: last try ${why ?: "–"}; this phone's networks: " +
+                    localNets(fresh = true).joinToString { "${it.ip}/${it.prefix}" }.ifEmpty { "none" })
                 if (isFinishing || error == null) return@post
                 hideKeyboard()
                 if (error == ScreenConnection.UNREACHABLE) unreachable() else problem(getString(R.string.screen_err_ended))

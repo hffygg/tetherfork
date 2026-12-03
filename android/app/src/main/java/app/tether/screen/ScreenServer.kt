@@ -32,7 +32,8 @@ import java.net.Socket
  * back at the end): it connects to this process on 127.0.0.1 with a one-time token, reports the focused text box, and
  * types what the client sends, in any language.
  *
- * Arguments: `port keyHex ivDownHex ivUpHex maxWidth bitRate localPort localTokenHex keyboardComponent previousKeyboard`.
+ * Arguments: `port keyHex ivDownHex ivUpHex maxWidth bitRate localPort localTokenHex keyboardComponent previousKeyboard`
+ * and, for dial-back, `clientAddrs(comma-separated) clientPort clientTokenHex`.
  */
 object ScreenServer {
     private const val ACCEPT_MS = 20_000
@@ -53,6 +54,25 @@ object ScreenServer {
         try { run(args) } catch (t: Throwable) { log("ended: $t") }
         cleanUp(args)
         System.exit(0)
+    }
+
+    /**
+     * Connects out to the client's own listening port (dial-back) until [stop]: each connection opens with the one-time
+     * token the client sent with its request (over the link), then goes into [into] to prove the key like any other.
+     */
+    private fun dialBack(addrs: List<String>, port: Int, token: ByteArray, into: java.util.concurrent.BlockingQueue<Socket>, stop: () -> Boolean) {
+        var said = false
+        while (!stop()) {
+            for (a in addrs) {
+                if (stop()) return
+                val c = Socket()
+                val ok = runCatching { c.connect(InetSocketAddress(a, port), 2000); c.getOutputStream().apply { write(token); flush() } }
+                if (ok.isSuccess) { log("dial-back: connected to $a"); into.offer(c); return }
+                runCatching { c.close() }
+                if (!said) { said = true; log("dial-back to $a: ${ok.exceptionOrNull()}") }
+            }
+            Thread.sleep(500)
+        }
     }
 
     private var restored = false
@@ -95,16 +115,27 @@ object ScreenServer {
         Thread({ keyboardLink(localPort, localToken) }, "screen-keyboard").apply { isDaemon = true; start() }
 
         // The first connection that proves the key; others are closed and the wait goes on (until ACCEPT_MS), so a
-        // device on the same network cannot take the session away. Then the port is closed.
-        val (s, raw) = ss.use {
+        // device on the same network cannot take the session away. Connections come in on the port, or, when the
+        // client gave its own addresses (dial-back), go out to it: a hotspot can let one direction through and not the
+        // other. Then the port is closed.
+        val found = java.util.concurrent.LinkedBlockingQueue<Socket>()
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        Thread({
+            while (!done.get()) { val c = runCatching { ss.accept() }.getOrNull() ?: break; found.offer(c) }
+        }, "screen-accept").apply { isDaemon = true; start() }
+        if (args.size >= 13) {
+            val back = args[10].split(',').filter { it.isNotBlank() }; val bport = args[11].toInt(); val btok = ScreenWire.unhex(args[12])
+            log("dial-back to ${back.size} address(es)")
+            Thread({ dialBack(back, bport, btok, found) { done.get() } }, "screen-dial").apply { isDaemon = true; start() }
+        }
+        val (s, raw) = try {
             val until = System.currentTimeMillis() + ACCEPT_MS
-            var found: Pair<Socket, DataInputStream>? = null
-            while (found == null) {
-                val left = (until - System.currentTimeMillis()).toInt()
+            var won: Pair<Socket, DataInputStream>? = null
+            while (won == null) {
+                val left = until - System.currentTimeMillis()
                 check(left > 0) { "no client" }
-                ss.soTimeout = left
-                val c = ss.accept()
-                found = runCatching {
+                val c = found.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                won = runCatching {
                     val inp = DataInputStream(BufferedInputStream(c.getInputStream()))
                     val challenge = ScreenWire.random(ScreenAuth.CHALLENGE)
                     c.getOutputStream().apply { write(challenge); flush() }
@@ -112,9 +143,13 @@ object ScreenServer {
                     c.soTimeout = 5000; inp.readFully(proof); c.soTimeout = 0
                     if (ScreenAuth.check(keys.key, challenge, proof)) c to inp else null
                 }.getOrNull()
-                if (found == null) { log("a connection without the key: closed"); runCatching { c.close() } }
+                if (won == null) { log("a connection without the key: closed"); runCatching { c.close() } }
             }
-            found!!
+            won!!
+        } finally {
+            done.set(true)
+            runCatching { ss.close() }
+            generateSequence { found.poll() }.forEach { runCatching { it.close() } }
         }
         lan = s
         log("client connected and proved the key")

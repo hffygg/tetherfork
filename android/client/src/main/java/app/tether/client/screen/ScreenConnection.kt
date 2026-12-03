@@ -33,6 +33,8 @@ class ScreenConnection(
     private val listener: Listener,
     /** Ties a socket to the network that has [String] (the address) on it, before it connects; see [LocalNets]. */
     private val bind: (Socket, String) -> Unit = { _, _ -> },
+    /** The phone's server may also connect to us ([DialBack]); null: only we connect. */
+    private val back: DialBack? = null,
 ) {
     interface Listener {
         /** The phone's screen [realW]×[realH], the video [w]×[h]. */
@@ -65,27 +67,48 @@ class ScreenConnection(
 
     fun close() {
         closed = true
+        back?.close()
         runCatching { socket?.close() }
         writer.shutdown()
     }
 
+    /** Why the last attempt to an address failed, for the journal when none worked. */
+    @Volatile var lastError: String? = null; private set
+
     /**
-     * The first address that accepts, tried in turn for up to [CONNECT_MS]: the phone answers once its server listens,
-     * and an address of another network fails with a timeout, a refused one at once.
+     * The first connection either way, for up to [CONNECT_MS]: ours to each address in turn (the phone answers once its
+     * server listens; an address of another network fails with a timeout, a refused one at once), or the phone's to us
+     * (dial-back). The other is dropped.
      */
     private fun connect(): Socket? {
-        val until = System.currentTimeMillis() + CONNECT_MS
-        while (!closed && System.currentTimeMillis() < until) {
-            for (a in addrs) {
-                if (closed) return null
-                // The address outside apply: inside it, `port` would be the unconnected Socket's own (0).
-                val target = InetSocketAddress(a, port)
-                val s = runCatching { Socket().also { bind(it, a) }.apply { connect(target, 2500); tcpNoDelay = true } }.getOrNull()
-                if (s != null) { listener.onConnected(a); return s }
-            }
-            Thread.sleep(400)
+        val got = java.util.concurrent.LinkedBlockingQueue<Pair<Socket, String>>()
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        back?.let { b ->
+            Thread({ b.next()?.let { c -> if (done.get()) runCatching { c.close() } else got.offer(c to "dial-back from ${c.inetAddress?.hostAddress}") } },
+                "screen-back").apply { isDaemon = true; start() }
         }
-        return null
+        Thread({
+            val until = System.currentTimeMillis() + CONNECT_MS
+            while (!closed && !done.get() && System.currentTimeMillis() < until) {
+                for (a in addrs) {
+                    if (closed || done.get()) return@Thread
+                    // The address outside apply: inside it, `port` would be the unconnected Socket's own (0).
+                    val target = InetSocketAddress(a, port)
+                    val r = runCatching { Socket().also { bind(it, a) }.apply { connect(target, 2500); tcpNoDelay = true } }
+                    r.getOrNull()?.let { s -> if (done.get()) runCatching { s.close() } else got.offer(s to a); return@Thread }
+                    lastError = "$a: ${r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }}"
+                }
+                Thread.sleep(400)
+            }
+        }, "screen-out").apply { isDaemon = true; start() }
+        val first = runCatching { got.poll(CONNECT_MS + 1000, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+        done.set(true)
+        back?.close()
+        generateSequence { got.poll() }.forEach { runCatching { it.first.close() } }
+        if (first == null || closed) { first?.first?.let { runCatching { it.close() } }; return null }
+        first.first.tcpNoDelay = true
+        listener.onConnected(first.second)
+        return first.first
     }
 
     private fun run() {

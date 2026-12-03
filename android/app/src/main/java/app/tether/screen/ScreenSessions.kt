@@ -75,7 +75,35 @@ object ScreenSessions {
     }
 
     /** The answer to a client's start: the offer, or `{err}`. Blocks (the debugging connection): not on the main thread. */
-    @Synchronized fun start(app: TetherApp, maxW: Int, bitRate: Int): JSONObject {
+    /**
+     * Dial-back: the client's own addresses and listening port, and a one-time token it checks. The server connects out
+     * to it as well as waiting for it, as a hotspot may let only one direction through.
+     */
+    class Back(val addrs: List<String>, val port: Int, val token: String) {
+        companion object {
+            private val IP = Regex("\\d{1,3}(\\.\\d{1,3}){3}")
+            private val TOKEN = Regex("[0-9a-f]{32}")
+            fun of(b: JSONObject): Back? {
+                val a = b.optJSONArray("back") ?: return null
+                val ips = (0 until minOf(a.length(), 8)).map { a.optString(it) }.filter { IP.matches(it) }
+                val port = b.optInt("bport"); val token = b.optString("btok")
+                return if (ips.isEmpty() || port !in 1024..65535 || !TOKEN.matches(token)) null else Back(ips, port, token)
+            }
+        }
+    }
+
+    /** Whether [ip] is on the same network as one of [ours] (only there may the server connect out). */
+    fun onOurNetwork(ip: String, ours: List<Addr>): Boolean {
+        fun bits(a: String) = a.split('.').fold(0L) { acc, p -> (acc shl 8) or (p.toLongOrNull() ?: return -1L) }
+        val x = bits(ip); if (x < 0) return false
+        return ours.any { o ->
+            val y = bits(o.ip); val p = o.prefix.coerceIn(8, 32)
+            val mask = (0xffffffffL shl (32 - p)) and 0xffffffffL
+            y >= 0 && (x and mask) == (y and mask) && x != y
+        }
+    }
+
+    @Synchronized fun start(app: TetherApp, maxW: Int, bitRate: Int, back: Back? = null): JSONObject {
         LinkLog.add("remote screen: a client asks for it")
         if (!enabled(app)) return err(ScreenWire.Refused.OFF)
         val addrs = addrs(fresh = true)
@@ -97,7 +125,10 @@ object ScreenSessions {
             .takeIf { SAFE.matches(it) }.orEmpty()
         if (before.isNotEmpty()) app.prefs.edit().putString(PREF_KEYBOARD_BEFORE, before).apply()
         val argList = listOf(port, ScreenWire.hex(keys.key), ScreenWire.hex(keys.ivDown), ScreenWire.hex(keys.ivUp), maxW.coerceIn(360, 2160),
-            bitRate.coerceIn(500_000, 20_000_000), localPort, token, ours, before.ifEmpty { "null" }).map { it.toString() }
+            bitRate.coerceIn(500_000, 20_000_000), localPort, token, ours, before.ifEmpty { "null" }).map { it.toString() } +
+            (back?.addrs?.filter { onOurNetwork(it, addrs) }?.takeIf { it.isNotEmpty() }
+                ?.let { listOf(it.joinToString(","), back.port.toString(), back.token) } ?: emptyList())
+        if (back != null) LinkLog.add("remote screen: dial-back ${if (argList.size > 10) "on" else "off (the client is on another network)"}")
         val args = argList.joinToString(" ")
         local = Local(localPort, token)
         val apk = app.applicationInfo.sourceDir

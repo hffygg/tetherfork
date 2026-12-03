@@ -18,9 +18,14 @@ object ScreenLaunch {
     private val NUM get() = Regex("[0-9]{1,9}")
     private val HEX get() = Regex("[0-9a-f]{8,128}")
     private val NAME get() = Regex("[A-Za-z0-9._/]{3,200}")
+    /** Dial-back: the client's addresses (IPv4, comma-separated), its port, its token. */
+    private val BACK get() = listOf(Regex("[0-9.,]{7,160}"), NUM, HEX)
 
-    /** Whether [args] fit the server's arguments. */
-    fun valid(args: List<String>): Boolean = args.size == SHAPE.size && args.zip(SHAPE).all { (a, r) -> r.matches(a) }
+    /** Whether [args] fit the server's arguments (with or without the dial-back ones). */
+    fun valid(args: List<String>): Boolean {
+        val shape = if (args.size == SHAPE.size + 3) SHAPE + BACK else SHAPE
+        return args.size == shape.size && args.zip(shape).all { (a, r) -> r.matches(a) }
+    }
 
     /** `{"start": [args]}`, `{"stop": true}` or `{"log": true}`: the answer is `{ok}` or `{err}`, with `log` lines. */
     fun handle(req: JSONObject): JSONObject = runCatching {

@@ -19,7 +19,10 @@
 - Remote screen over the SIM phone's **hotspot**: the main phone now connects through the hotspot itself. While the
   hotspot had no internet (the SIM phone's mobile data off), Android sent the connection over mobile data instead,
   and the SIM phone "could not be found". And with the hotspot on, the SIM phone's Wi-Fi (so wireless debugging) is
-  off, so its screen server could not be started: the running call helper now starts it (that server only).
+  off, so its screen server could not be started: the running call helper now starts it (that server only). Where the
+  hotspot still does not let the main phone's connection in, the SIM phone's server now also connects out to the main
+  phone (dial-back), and either one that answers first is used. When neither does, the journal says why. Both apps
+  need updating for the dial-back.
 - Android client: a chat with new texts **opens at the first unread one** again. It did go there, but the redraw that
   followed (the chat being marked read) put the list back at its end.
 - Android client: **Copy number** for a text's sender: in a chat's ⋮ menu (or hold its name at the top), and in the
