@@ -18,37 +18,44 @@ class ReleaseTest {
         asset("Tether-A54-1.3.0.apk"), asset("Tether-Client-1.3.0.apk"), asset("SHA256SUMS", size = 400))) =
         JSONObject().put("tag_name", tag).put("draft", false).put("prerelease", false).put("assets", JSONArray(assets.toList()))
 
-    @Test fun versionCodeMatchesTheBuildScript() {
-        assertEquals(1_020_999L, Release.stableCode("v1.2.9"))
-        assertEquals(1_021_099L, Release.stableCode("v1.2.10"))
-        assertEquals(12_345_699L, Release.stableCode("v12.34.56"))
-        assertNull(Release.stableCode("v1.3.0-rc.1"))
-        assertNull(Release.stableCode("1.3.0"))
+    @Test fun stableTagsOnly() {
+        assertEquals("1.2.10", Release.stableVersion("v1.2.10"))
+        assertNull(Release.stableVersion("v1.3.0-rc.1"))
+        assertNull(Release.stableVersion("1.3.0"))
     }
 
     @Test fun picksThisAppsApkOnly() {
-        val gateway = Release.fromLatest(latest(), "Tether-A54", 1_020_999)!!
+        val gateway = Release.fromLatest(latest(), "Tether-A54", "1.2.9")!!
         assertEquals("1.3.0", gateway.version)
         assertEquals(1_030_099L, gateway.versionCode)
         assertEquals("$base/Tether-A54-1.3.0.apk", gateway.apkUrl)
         assertEquals("$base/SHA256SUMS", gateway.sumsUrl)
-        assertEquals("Tether-Client-1.3.0.apk", Release.fromLatest(latest(), "Tether-Client", 0)!!.apkName)
+        assertEquals("Tether-Client-1.3.0.apk", Release.fromLatest(latest(), "Tether-Client", null)!!.apkName)
     }
 
     @Test fun upToDateOrNewerIsNoUpdate() {
-        assertNull(Release.fromLatest(latest(), "Tether-A54", 1_030_099))
-        assertNull(Release.fromLatest(latest(), "Tether-A54", 1_030_101))
+        assertNull(Release.fromLatest(latest(), "Tether-A54", "1.3.0"))
+        assertNull(Release.fromLatest(latest(), "Tether-A54", "1.3.1"))
     }
 
     @Test fun aStableReleaseUpdatesItsReleaseCandidate() {
-        // 1.3.0-rc.2 has versionCode 1030002 (build.gradle.kts), below the release's 1030099.
-        assertEquals("1.3.0", Release.fromLatest(latest(), "Tether-A54", 1_030_002)!!.version)
+        assertEquals("1.3.0", Release.fromLatest(latest(), "Tether-A54", "1.3.0-rc.2")!!.version)
+    }
+
+    @Test fun fromOnePointFiveOnTheVersionNameDecidesNotTheVersionCode() {
+        val v151 = latest("v1.5.1", asset("Tether-A54-1.5.1.apk", url = "https://github.com/hffygg/tetherfork/releases/download/v1.5.1/Tether-A54-1.5.1.apk"),
+            asset("SHA256SUMS", url = "https://github.com/hffygg/tetherfork/releases/download/v1.5.1/SHA256SUMS", size = 400))
+        // 1.5.1 keeps 1.5.0's versionCode, and is still offered to 1.5.0 (and to a phone sent back to 1.5.0).
+        val r = Release.fromLatest(v151, "Tether-A54", "1.5.0")!!
+        assertEquals(1_050_099L, r.versionCode)
+        assertNull(Release.fromLatest(v151, "Tether-A54", "1.5.1"))
+        assertNull(Release.fromLatest(v151, "Tether-A54", "1.6.0"))
     }
 
     @Test fun refusesPrereleasesDraftsAndOtherTags() {
         for (json in listOf(latest().put("prerelease", true), latest().put("draft", true), latest(tag = "v1.3.0-rc.1"),
             latest(tag = "nightly"))) {
-            assertThrows(UpdateError::class.java) { Release.fromLatest(json, "Tether-A54", 0) }
+            assertThrows(UpdateError::class.java) { Release.fromLatest(json, "Tether-A54", null) }
         }
     }
 
@@ -60,19 +67,19 @@ class ReleaseTest {
             asset("Tether-A54-1.3.0.apk", url = base.replace("hffygg", "someone") + "/Tether-A54-1.3.0.apk"),   // a fork
             asset("Tether-A54-1.3.0.apk", size = 0),
         )) {
-            assertThrows(UpdateError::class.java) { Release.fromLatest(latest("v1.3.0", apk, sums), "Tether-A54", 0) }
+            assertThrows(UpdateError::class.java) { Release.fromLatest(latest("v1.3.0", apk, sums), "Tether-A54", null) }
         }
         // No SHA256SUMS: nothing to check against, so no update.
-        assertThrows(UpdateError::class.java) { Release.fromLatest(latest("v1.3.0", asset("Tether-A54-1.3.0.apk")), "Tether-A54", 0) }
+        assertThrows(UpdateError::class.java) { Release.fromLatest(latest("v1.3.0", asset("Tether-A54-1.3.0.apk")), "Tether-A54", null) }
     }
 
     @Test fun takesThisForksTestSignedApk() {
-        val r = Release.fromLatest(latest("v1.3.0", asset("Tether-Client-1.3.0-test-signed.apk"), asset("SHA256SUMS", size = 400)), "Tether-Client", 0)!!
+        val r = Release.fromLatest(latest("v1.3.0", asset("Tether-Client-1.3.0-test-signed.apk"), asset("SHA256SUMS", size = 400)), "Tether-Client", null)!!
         assertEquals("Tether-Client-1.3.0-test-signed.apk", r.apkName)
         assertEquals("$base/Tether-Client-1.3.0-test-signed.apk", r.apkUrl)
         // Both: the release-signed one.
         assertEquals("Tether-Client-1.3.0.apk", Release.fromLatest(latest("v1.3.0", asset("Tether-Client-1.3.0-test-signed.apk"),
-            asset("Tether-Client-1.3.0.apk"), asset("SHA256SUMS", size = 400)), "Tether-Client", 0)!!.apkName)
+            asset("Tether-Client-1.3.0.apk"), asset("SHA256SUMS", size = 400)), "Tether-Client", null)!!.apkName)
     }
 
     @Test fun readsTheSumThatSha256sumWrote() {

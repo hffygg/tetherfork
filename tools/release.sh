@@ -5,18 +5,23 @@
 # the annotated tag v<version>. It never pushes: it prints the push commands. --dry-run changes nothing and shows
 # what would be written. See docs/RELEASING.md.
 #   tools/release.sh --notes <version>   prints that version's CHANGELOG section (used by the release workflow)
-#   tools/release.sh --code <version>    prints the Android versionCode of a version
+#   tools/release.sh --code <version>    prints the Android versionCode of a version (1050099 from 1.5.0 on)
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 AUTHOR_NAME="Amir Mohammad Rezaei"
 AUTHOR_EMAIL="73078630+amirwmr@users.noreply.github.com"
 
-version_code() {   # same rule as android/app/build.gradle.kts
+version_order() {   # the sort key of a version (core Versions.order)
   local v=$1 base pre n
   [[ $v =~ '^([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z]+\.?([0-9]+)?)?$' ]] || { print -u2 "bad version '$v' (want 1.2.3 or 1.2.3-rc.1)"; return 2 }
   base=$(( match[1] * 1000000 + match[2] * 10000 + match[3] * 100 ))
   if [[ -n ${match[4]} ]]; then n=${match[5]:-0}; (( n > 98 )) && n=98; print $(( base + n )); else print $(( base + 99 )); fi
+}
+version_code() {   # same rule as android/app/build.gradle.kts: the sort key, at most 1.5.0's (every later release keeps it)
+  local o; o=$(version_order "$1") || return 2
+  (( o > 1050099 )) && o=1050099
+  print $o
 }
 notes() {   # notes <version>: the lines between "## <version>" and the next "## "
   awk -v v="$1" '/^## / { if (on) exit; on = ($2 == v) ; next } on' CHANGELOG.md
@@ -49,7 +54,7 @@ check() { if (( dry )); then print -u2 "warning (dry run): $*"; else die "$*"; f
 [[ -z $(git status --porcelain) ]] || check "the working tree is not clean"
 git rev-parse -q --verify "refs/tags/v$ver" >/dev/null && check "tag v$ver exists already"
 old=$(tr -d '[:space:]' < VERSION)
-(( code > $(version_code "$old") )) || [[ $old == "$ver" ]] || check "$ver is not newer than $old"
+(( $(version_order "$ver") > $(version_order "$old") )) || [[ $old == "$ver" ]] || check "$ver is not newer than $old"
 grep -q '^## Unreleased' CHANGELOG.md || die "CHANGELOG.md has no '## Unreleased' heading"
 unreleased=$(awk '/^## / { if (on) exit; on = ($0 ~ /^## Unreleased/); next } on' CHANGELOG.md)
 [[ -n ${unreleased//[[:space:]]/} ]] || check "nothing under '## Unreleased' in CHANGELOG.md"

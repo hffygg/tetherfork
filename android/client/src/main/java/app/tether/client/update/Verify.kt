@@ -1,5 +1,6 @@
 package app.tether.client.update
 
+import app.tether.core.Versions
 import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -29,13 +30,14 @@ internal object Verify {
         val apk = archiveInfo(pm, file) ?: throw UpdateError(UpdateError.Kind.NOT_THIS_APP)
         if (apk.packageName != ctx.packageName) throw UpdateError(UpdateError.Kind.NOT_THIS_APP)
         if (apk.versionName != release.version || code(apk) != release.versionCode) throw UpdateError(UpdateError.Kind.NOT_THIS_APP)
-        if (code(apk) <= installedCode(ctx)) throw UpdateError(UpdateError.Kind.NOT_NEWER)
+        if (!Versions.newer(apk.versionName ?: "", installedVersion(ctx))) throw UpdateError(UpdateError.Kind.NOT_NEWER)
         val mine = signers(installedInfo(pm, ctx.packageName))
         val theirs = signers(apk)
         if (mine.isEmpty() || mine != theirs) throw UpdateError(UpdateError.Kind.OTHER_KEY)
     }
 
-    fun installedCode(ctx: Context): Long = code(ctx.packageManager.getPackageInfo(ctx.packageName, 0))
+    /** The installed versionName: newer means a newer version name, as every release from 1.5.0 on has one versionCode. */
+    fun installedVersion(ctx: Context): String? = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
 
     @Suppress("DEPRECATION")
     private fun code(p: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
