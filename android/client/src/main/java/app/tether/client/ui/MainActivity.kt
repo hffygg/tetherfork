@@ -25,6 +25,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -300,7 +301,7 @@ class MainActivity : Activity() {
             if (picked == null && line != null) { picked = LinkedHashSet(); togglePick(items, pos) } else togglePick(items, pos)
         }) { pos ->
             if (picked != null) togglePick(items, pos)
-            else (items[pos] as? RecentsLayout.Item.Line)?.newest?.let { app.dial(it.num, it.sub ?: s.defaultSub) }
+            else (items[pos] as? RecentsLayout.Item.Line)?.newest?.let { c -> c.sub?.let { app.dial(c.num, it) } ?: callChoosingSim(c.num) }
         }
         list?.selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)   // the lines ripple themselves
         dateBubble(items)
@@ -518,7 +519,7 @@ class MainActivity : Activity() {
             getString(if (blocked) R.string.unblock else R.string.block))
         AlertDialog.Builder(this).setTitle(s.name(c.num) ?: app.format(c.num)).setItems(opts.toTypedArray()) { _, w ->
             when (w) {
-                0 -> app.dial(c.num, c.sub ?: s.defaultSub)
+                0 -> c.sub?.let { app.dial(c.num, it) } ?: callChoosingSim(c.num)
                 1 -> openThread(c.num)
                 2 -> copy(c.num)
                 3 -> s.deleteRecents(listOf(c.id))
@@ -639,7 +640,7 @@ class MainActivity : Activity() {
                 addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
                 if (!picking && primary != null) {
                     addView(quickContactIcon(R.drawable.ic_call, getString(R.string.call_number, app.format(primary.n)), R.color.ok) {
-                        app.dial(primary.n, s.defaultSub)
+                        callChoosingSim(primary.n, rememberedFor = primary.n)
                     })
                     addView(quickContactIcon(R.drawable.ic_chat, getString(R.string.message_number, app.format(primary.n)), R.color.accent) {
                         openThread(primary.n)
@@ -772,7 +773,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(4)); background = bar()
             listOfNotNull(
-                onePhone?.let { p -> chatAction(R.drawable.ic_call, getString(R.string.call)) { app.dial(p.n, s.defaultSub); done() } },
+                onePhone?.let { p -> chatAction(R.drawable.ic_call, getString(R.string.call)) { callChoosingSim(p.n, rememberedFor = p.n); done() } },
                 onePhone?.let { p -> chatAction(R.drawable.ic_chat, getString(R.string.message)) { openThread(p.n); done() } },
                 chatAction(if (allStarred) R.drawable.ic_star else R.drawable.ic_star_border,
                     getString(if (allStarred) R.string.unstar else R.string.star),
@@ -804,7 +805,7 @@ class MainActivity : Activity() {
         val s = app.state
         val opts = ArrayList<Pair<String, () -> Unit>>()
         for (p in c.phones) {
-            opts += getString(R.string.call_number, app.format(p.n)) to { app.dial(p.n, s.defaultSub) }
+            opts += getString(R.string.call_number, app.format(p.n)) to { callChoosingSim(p.n, rememberedFor = p.n) }
             opts += getString(R.string.message_number, app.format(p.n)) to { openThread(p.n) }
         }
         opts += getString(if (c.starred) R.string.unfavourite else R.string.favourite) to { s.setStarred(c.id, !c.starred) }
@@ -1121,7 +1122,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(4)); background = bar()
             listOfNotNull(
-                one?.let { c -> chatAction(R.drawable.ic_call, getString(R.string.call)) { app.dial(c.address, s.preferredSim(c.address)); done() } },
+                one?.let { c -> chatAction(R.drawable.ic_call, getString(R.string.call)) { callChoosingSim(c.address, rememberedFor = c.address); done() } },
                 one?.let { c -> chatAction(R.drawable.ic_copy, getString(R.string.copy_number)) {
                     copy(c.address); android.widget.Toast.makeText(this@MainActivity, R.string.copied, android.widget.Toast.LENGTH_SHORT).show(); done() } },
                 chatAction(R.drawable.ic_mark_read, getString(R.string.action_read)) { picked.forEach { s.markRead(it.thread) }; done() },
@@ -1240,7 +1241,8 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ Link
 
     private enum class LinkSection(val title: Int) {
-        NETWORK(R.string.link_network), PAIRING(R.string.link_pairing), DIAGNOSTICS(R.string.link_diagnostics)
+        NETWORK(R.string.link_network), PAIRING(R.string.link_pairing), DIAGNOSTICS(R.string.link_diagnostics),
+        FIRST_CALL(R.string.first_call_title)
     }
 
     /** Opens [section] as its own page, at its top; Back (or its arrow) returns to the Link menu where it was. */
@@ -1356,6 +1358,7 @@ class MainActivity : Activity() {
                 LinkSection.NETWORK -> linkNetwork(connected, status)
                 LinkSection.PAIRING -> linkPairing()
                 LinkSection.DIAGNOSTICS -> linkDiagnostics(connected)
+                LinkSection.FIRST_CALL -> linkFirstCall(connected)
             })
             showLinkPage(box, keepScroll)
             return
@@ -1368,6 +1371,11 @@ class MainActivity : Activity() {
         ))
         box.addView(screenCard(connected))
         box.addView(linkViews.card().apply {
+            if (app.identity.isPaired) {
+                addView(linkViews.setting(R.drawable.ic_call, R.string.first_call_title,
+                    getString(R.string.first_call_subtitle)) { openLinkSection(LinkSection.FIRST_CALL) })
+                addView(linkViews.separator())
+            }
             addView(linkViews.setting(R.drawable.ic_link_network, R.string.link_network,
                 transport?.let { getString(R.string.link_network_transport, it) } ?: status) { openLinkSection(LinkSection.NETWORK) })
             addView(linkViews.separator())
@@ -1397,6 +1405,7 @@ class MainActivity : Activity() {
             box.addView(card)
         }
         box.addView(callsCard())
+        textSimCard()?.let { box.addView(it) }
         showLinkPage(box, keepScroll)
     }
 
@@ -1429,6 +1438,54 @@ class MainActivity : Activity() {
                 .setPositiveButton(R.string.unpair) { _, _ -> app.unpair() }
                 .setNegativeButton(android.R.string.cancel, null).show()
         })
+    }
+
+    private fun linkFirstCall(connected: Boolean): View = linkViews.card(14).apply {
+        val s = app.state
+        val status = s.status.takeIf { s.hasLiveStatus }
+        val helper = status?.optJSONObject("helper")
+        val readiness = when {
+            !connected -> R.string.first_call_disconnected
+            status == null || helper == null -> R.string.first_call_waiting
+            !status.optBoolean("dialer", true) -> R.string.first_call_default_dialer
+            helper.optString("audio") in listOf("unavailable", "blocked") -> R.string.first_call_audio_on_sim
+            helper.optString("state") != "running" -> if (helper.optString("why") == "wifi")
+                R.string.first_call_helper_wifi else R.string.first_call_helper_stopped
+            !app.hasMicPermission() -> R.string.first_call_mic_permission
+            else -> R.string.first_call_helper_running
+        }
+        addView(label(getString(R.string.first_call_setup), bold = true))
+        addView(label(getString(readiness), R.color.muted, 14f))
+        addView(label(getString(R.string.first_call_ring_instructions), size = 15f).apply {
+            setPadding(0, dp(12), 0, dp(8))
+        })
+        addView(label(getString(R.string.first_call_audio_instructions), size = 15f).apply {
+            setPadding(0, 0, 0, dp(8))
+        })
+        addView(label(getString(R.string.first_call_results), bold = true))
+        val checks = listOf(R.string.first_call_ring, R.string.first_call_hear, R.string.first_call_heard)
+        for ((index, title) in checks.withIndex()) {
+            val flag = 1 shl index
+            addView(CheckBox(this@MainActivity).apply {
+                minimumHeight = dp(48)
+                setText(title)
+                setTextColor(col(R.color.text))
+                textSize = 16f
+                isChecked = s.firstCallChecks and flag != 0
+                setOnCheckedChangeListener { _, on ->
+                    val confirmed = s.firstCallChecks
+                    s.saveFirstCallChecks(if (on) confirmed or flag else confirmed and flag.inv())
+                }
+            })
+        }
+        val allChecks = (1 shl checks.size) - 1
+        addView(label(getString(if (s.firstCallChecks == allChecks) R.string.first_call_confirmed else R.string.first_call_unconfirmed),
+            R.color.muted, 13f))
+        addView(button(getString(R.string.first_call_clear), Look.TEXT) { s.saveFirstCallChecks(0) }.apply {
+            isEnabled = s.firstCallChecks != 0
+        })
+        addView(label(getString(R.string.first_call_diagnostics_help), R.color.muted, 13f))
+        addView(button(getString(R.string.link_diagnostics), Look.TONAL) { openLinkSection(LinkSection.DIAGNOSTICS) })
     }
 
     private fun linkNetwork(connected: Boolean, status: String): View {
@@ -1557,6 +1614,7 @@ class MainActivity : Activity() {
     private fun callsCard(): View {
         val c = card()
         c.addView(label(upper(getString(R.string.calls_title)), R.color.accent, 12f, bold = true))
+        callSimRow()?.let { c.addView(it) }
         val t = app.telecom
         c.addView(Switch(this).apply {
             text = getString(R.string.use_phone_app); textSize = 16f; setTextColor(col(R.color.text)); isChecked = t.usePhoneApp

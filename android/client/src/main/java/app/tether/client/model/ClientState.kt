@@ -76,7 +76,11 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         persist()
     }
     val drafts = HashMap<String, String>()
+    /** Number key → the SIM picked with the SIM button in that conversation (calls use it, SIM for calls). */
     val threadSim = HashMap<String, Int>()
+    /** Number key → the SIM the conversation's texts take: the one picked there or the one its other side last wrote
+     *  to, whichever came last (#97; older saved states lack it: then [threadSim], else the newest incoming text). */
+    val textSim = HashMap<String, Int>()
     var status: JSONObject? = null; private set
     var lists = BlockLists(); private set
     /** Texts the Android phone keeps to send later (`sms.scheduled`), earliest first. */
@@ -156,8 +160,25 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     fun draft(address: String) = drafts[numberKey(address)] ?: ""
     fun setDraft(text: String, address: String) { if (text.isEmpty()) drafts.remove(numberKey(address)) else drafts[numberKey(address)] = text; persist() }
-    fun preferredSim(address: String): Int? = threadSim[numberKey(address)] ?: defaultSub
-    fun setPreferredSim(sub: Int?, address: String) { if (sub == null) threadSim.remove(numberKey(address)) else threadSim[numberKey(address)] = sub; persist() }
+    /** The SIM a text to this number takes (the SIM button starts on it); [setting]: Link › SIM for texts (TextSim). */
+    fun preferredSim(address: String, setting: Int? = null): Int? {
+        val k = numberKey(address)
+        val conversation = if (k.isEmpty()) null else textSim[k] ?: threadSim[k] ?: TextSim.lastIncoming(sms, address)
+        return TextSim.resolve(conversation, setting, defaultSub, sims.map { it.sub })
+    }
+    /** The SIM for a call started without one (Link › SIM for calls, #81); [rememberedFor]: whose conversation SIM counts. */
+    fun callSim(setting: CallSimSetting, rememberedFor: String?): CallSimDecision =
+        CallSim.decide(setting, rememberedFor?.let { threadSim[numberKey(it)] }, defaultSub, sims.map { it.sub })
+    fun callSimWithoutAsking(setting: CallSimSetting, number: String): Int? =
+        CallSim.withoutAsking(setting, threadSim[numberKey(number)], defaultSub, sims.map { it.sub })
+    /** The SIM picked with the SIM button in this conversation: its texts take it until the other side writes on
+     *  another SIM, and calls with SIM for calls on Phone's default take it, as before (see TextSim). */
+    fun setPreferredSim(sub: Int?, address: String) {
+        val k = numberKey(address)
+        if (k.isEmpty()) return
+        if (sub == null) { threadSim.remove(k); textSim.remove(k) } else { threadSim[k] = sub; textSim[k] = sub }
+        persist()
+    }
 
     // ------------------------------------------------------------------ read state
 
@@ -306,6 +327,12 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
     /** The switches' values are known (an error answer carries none). */
     val netKnown: Boolean get() = net?.has("data") == true
     var hasLiveStatus = false; private set
+    var firstCallChecks = 0; private set
+
+    fun saveFirstCallChecks(checks: Int) {
+        firstCallChecks = checks
+        persist()
+    }
     /**
      * Asks for the switches' state (at most every 10 s: the Link screen asks on every redraw until it has one, and
      * again while the last answer was an error). [now]: the Refresh button, asked at once.
@@ -510,7 +537,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
             T.SMS_BATCH -> {
                 val items = b.optJSONArray("items").mapObjects(::smsOf)
                 val recent = fx.now() - 6 * 3600_000L
-                merge(items, notify = incrementalSync && items.any { it.incoming && !it.read && it.date > recent })
+                merge(items, notify = incrementalSync && items.any { it.incoming && !it.read && it.date > recent }, remember = incrementalSync)
                 if (!b.optBoolean("more")) {
                     syncing = false; lastSync = fx.now()
                     smsSyncedUpTo = sms.filter { it.id > 0 }.maxOfOrNull { it.id }
@@ -518,7 +545,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
                     persist()
                 }
             }
-            T.SMS_NEW -> b.optJSONObject("item")?.let { val m = smsOf(it); merge(listOf(m), notify = m.incoming) }
+            T.SMS_NEW -> b.optJSONObject("item")?.let { val m = smsOf(it); merge(listOf(m), notify = m.incoming, remember = true) }
             T.SMS_READ -> {
                 val thread = b.optLong("thread", -1); val upTo = b.optLong("upTo", -1)
                 if (thread >= 0 && (readUpTo[thread] ?: 0) < upTo) { readUpTo[thread] = upTo; fx.clearSms(thread); persist() }
@@ -665,7 +692,10 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     private val smsIndex = HashMap<Long, Int>()
 
-    private fun merge(items: List<Sms>, notify: Boolean) {
+    /** [remember]: a text from the other side makes the SIM it came in on that conversation's SIM for texts, so the
+     *  reply goes out on it (a live text, or one that arrived while the link was down; not a first sync's history,
+     *  whose conversations take it from their newest text when asked, TextSim.lastIncoming). Calls keep [threadSim]. */
+    private fun merge(items: List<Sms>, notify: Boolean, remember: Boolean = false) {
         if (items.isEmpty()) return
         val arr = ArrayList(sms)
         if (smsIndex.size != arr.size) { smsIndex.clear(); arr.forEachIndexed { i, m -> smsIndex.putIfAbsent(m.id, i) } }
@@ -693,6 +723,10 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         }
         sms = arr
         if (smsIndex.isEmpty()) arr.forEachIndexed { i, m -> smsIndex.putIfAbsent(m.id, i) }
+        if (remember) for (m in fresh.sortedBy { it.date }) if (m.incoming) {
+            val k = numberKey(m.addr); val sub = m.sub
+            if (sub != null && sub >= 0 && k.isNotEmpty()) textSim[k] = sub
+        }
         persist()
         if (notify) {
             // Only texts that are still unread and recent: a reconnect must not replay old or already-read ones.
@@ -718,8 +752,10 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
     /** A new pairing or unpairing: nothing of the old Android phone's data is kept. */
     fun wipe() {
         resetPendingIds()
+        firstCallChecks = 0
+        hasLiveStatus = false
         sms = emptyList(); contacts = emptyList(); recents = emptyList(); contactsVersion = ""
-        readUpTo.clear(); starred.clear(); awaitingReport.clear(); deliveredIds.clear(); drafts.clear(); threadSim.clear(); status = null; lists = BlockLists(); scheduled = emptyList(); smsSyncedUpTo = null
+        readUpTo.clear(); starred.clear(); awaitingReport.clear(); deliveredIds.clear(); drafts.clear(); threadSim.clear(); textSim.clear(); status = null; lists = BlockLists(); scheduled = emptyList(); smsSyncedUpTo = null
         outbox = emptyList(); recentsSeenUpTo = null; net = null; pendingRead.clear(); pendingSms.clear(); smsIndex.clear()
         rebuildIndex(); persist()
     }
@@ -737,12 +773,14 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         .put("contacts", JSONArray(contacts.map { it.json() }))
         .put("recents", JSONArray(recents.map { it.json() }))
         .put("contactsVersion", contactsVersion)
+        .put("firstCallChecks", firstCallChecks)
         .put("readUpTo", JSONObject().apply { readUpTo.forEach { (k, v) -> put(k.toString(), v) } })
         .put("starred", JSONArray(starred.toList()))
         .put("sentIds", JSONArray(awaitingReport.toList()))
         .put("deliveredIds", JSONArray(deliveredIds.toList()))
         .put("drafts", JSONObject(drafts as Map<*, *>))
         .put("threadSim", JSONObject(threadSim as Map<*, *>))
+        .put("textSim", JSONObject(textSim as Map<*, *>))
         .put("lists", lists.json())
         .put("scheduled", JSONArray(scheduled.map { it.json() }))
         .put("outbox", JSONArray(outbox.map { JSONObject().put("to", it.to).put("body", it.body).put("placeholder", it.placeholder).apply { it.sub?.let { s -> put("sub", s) } } }))
@@ -757,12 +795,14 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         contacts = ContactOrder.sorted(o.optJSONArray("contacts").mapObjects(::contactOf))
         recents = o.optJSONArray("recents").mapObjects(::callEntryOf)
         contactsVersion = o.optString("contactsVersion")
+        firstCallChecks = o.optInt("firstCallChecks")
         o.optJSONObject("readUpTo")?.let { r -> r.keys().forEach { k -> k.toLongOrNull()?.let { readUpTo[it] = r.optLong(k) } } }
         o.optJSONArray("sentIds")?.let { a -> awaitingReport.clear(); for (i in 0 until a.length()) awaitingReport += a.optLong(i) }
         o.optJSONArray("deliveredIds")?.let { a -> deliveredIds.clear(); for (i in 0 until a.length()) deliveredIds += a.optLong(i) }
         o.optJSONArray("starred")?.let { a -> starred.clear(); for (i in 0 until a.length()) starred += a.optLong(i) }
         o.optJSONObject("drafts")?.let { r -> r.keys().forEach { drafts[it] = r.optString(it) } }
         o.optJSONObject("threadSim")?.let { r -> r.keys().forEach { threadSim[it] = r.optInt(it) } }
+        o.optJSONObject("textSim")?.let { r -> r.keys().forEach { textSim[it] = r.optInt(it) } }
         status = o.optJSONObject("status")
         lists = o.optJSONObject("lists")?.let(BlockLists::of) ?: BlockLists()
         scheduled = ScheduledText.list(o.optJSONArray("scheduled"))

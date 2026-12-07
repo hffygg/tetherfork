@@ -1,6 +1,8 @@
 package app.tether.client.screens
 
 import android.app.AlertDialog
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.text.Spanned
 import android.text.style.URLSpan
 import android.view.Gravity
@@ -22,6 +24,8 @@ import app.tether.client.screens.Screens.rows
 import app.tether.client.screens.Screens.tap
 import app.tether.client.screens.Screens.texts
 import app.tether.client.ui.ThreadActivity
+import app.tether.core.T
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -110,6 +114,16 @@ class ThreadScreenTest {
         assertTrue(texts(a).toString(), has(a, "Line B"))
     }
 
+    /** A text from the other side on the other SIM moves the SIM button: the reply goes out on it (#97). */
+    @Test fun aTextOnTheOtherSimMovesTheSimButton() {
+        fun simButton() = Screens.all(Screens.root(a)).filterIsInstance<app.tether.client.ui.ButtonView>().map { Screens.plain(it.text) }
+        assertTrue(simButton().toString(), "Line A" in simButton())
+        ClientFixture.receive(T.SMS_NEW, JSONObject().put("item", JSONObject().put("id", 30).put("thread", ADA_THREAD).put("addr", ADA)
+            .put("body", "Now on my other line").put("date", System.currentTimeMillis()).put("box", 1).put("read", false).put("sub", 3)))
+        assertEquals(3, app.state.preferredSim(ADA))
+        assertTrue(simButton().toString(), "Line B" in simButton())
+    }
+
     @Test fun theMenuMutesBlocksOrDeletes() {
         tap(byDesc(a, s(R.string.more_options)))
         val d = alert()!!
@@ -133,6 +147,24 @@ class ThreadScreenTest {
         val clip = app.getSystemService(android.content.ClipboardManager::class.java).primaryClip
         assertEquals("Hello from Ada, see https://example.org", clip?.getItemAt(0)?.text?.toString())
         assertNull("copying ends selecting", Screens.byDesc(Screens.root(a), s(R.string.recents_selected, 1)))
+    }
+
+    @Test fun onlyAnIncomingCodeOffersOneTapCopy() {
+        ClientFixture.receiveSms(31, ADA_THREAD, ADA, "کد تأیید شما: ۰۱۲-۳۴۵")
+        ClientFixture.receiveSms(32, ADA_THREAD, ADA, "Your code is 482913", box = 2)
+        ClientFixture.receiveSms(33, ADA_THREAD, ADA, "Room 7741")
+
+        val copyCode = rows(list(a)).flatMap { Screens.all(it) }.filterIsInstance<TextView>()
+            .single { it.text == s(R.string.copy_code) }
+        val clipboard = app.getSystemService(ClipboardManager::class.java)
+        assertNull(clipboard.primaryClip)
+        tap(copyCode)
+        val clip = clipboard.primaryClip!!
+        assertEquals("012345", clip.getItemAt(0).text.toString())
+        assertTrue(clip.description.extras!!.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+
+        Screens.longTap(bubble("کد تأیید شما"))
+        assertFalse(rows(list(a)).flatMap { Screens.all(it) }.filterIsInstance<TextView>().any { it.text == s(R.string.copy_code) })
     }
 
     @Test fun selectedTextsCanBeStarred() {

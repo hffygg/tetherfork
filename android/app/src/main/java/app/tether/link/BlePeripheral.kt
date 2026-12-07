@@ -33,6 +33,14 @@ import java.util.concurrent.ConcurrentHashMap
 @SuppressLint("MissingPermission")
 class BlePeripheral(private val ctx: Context, private val onTransport: (Transport) -> Unit) {
     companion object {
+        /**
+         * Debug only (`tools/dbg.sh l2cap off`): no L2CAP listener, so clients link over GATT (comparing transports).
+         * Switches itself off after [TestGuards.ONLY_MS] ([TestGuards.noL2capActive]).
+         */
+        fun noL2cap(ctx: Context): Boolean = TestGuards.noL2capActive(
+            ctx.getSharedPreferences("debug", Context.MODE_PRIVATE).getLong(NO_L2CAP_AT, 0L), System.currentTimeMillis())
+        const val NO_L2CAP_AT = "no_l2cap_at"
+
         const val TAG = "Tether"
         val SERVICE: UUID = UUID.fromString("5ABF5C3C-2BF1-4B1C-9E8E-5D153F835BD5")
         val PSM_CHAR: UUID = UUID.fromString("6C0D1EB1-67F4-4181-9752-9CC90D6EFF88")
@@ -71,7 +79,7 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
         running = true
         try {
             // L2CAP channels need Android 10; Android 8 and 9 link over GATT only (the PSM read answers empty).
-            if (Build.VERSION.SDK_INT >= 29) startL2cap()
+            if (Build.VERSION.SDK_INT >= 29 && !noL2cap(ctx)) startL2cap()
             startGatt()
             startAdvertising()
             Log.i(TAG, "peripheral up, psm=$psm")
@@ -90,6 +98,7 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
         advSet = null
         runCatching { l2cap?.close() }
         l2cap = null
+        psm = 0   // a later start without L2CAP must not offer the closed channel's PSM
         gattPipes.values.forEach { it.close() }
         gattPipes.clear()
         runCatching { server?.close() }
@@ -278,7 +287,13 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
         val c = wakeChar ?: return "no wake characteristic"
         if (address !in wakeSubscribers) return "not subscribed in this run"
         val d = devices[address] ?: return "no GATT connection"
-        return runCatching { GattCompat.notify(s, d, c, byteArrayOf(1)); "sent" }.getOrElse { "failed: ${it.javaClass.simpleName}" }
+        return runCatching { notifyWake(s, d, c) }.getOrElse { "failed: ${it.javaClass.simpleName}" }
+    }
+
+    private fun notifyWake(s: BluetoothGattServer, d: BluetoothDevice, c: BluetoothGattCharacteristic): String {
+        val send = { GattCompat.notify(s, d, c, byteArrayOf(1)) }
+        val pipe = gattPipes[d.address]?.takeIf { !it.isClosed }
+        return if (pipe != null) pipe.wake(send) else if (send() == GattCompat.SUCCESS) "sent" else "GATT wake not queued"
     }
 
     /**
@@ -295,7 +310,7 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
         if (devices.isEmpty()) return "no GATT connection to wake"
         return devices.values.joinToString(", ") { d ->
             val sub = if (d.address in wakeSubscribers) "subscribed" else "not subscribed in this run"
-            "${LinkLog.short(d.address)} " + runCatching { GattCompat.notify(s, d, c, byteArrayOf(1)); "woken ($sub)" }.getOrElse { "failed (${it.javaClass.simpleName})" }
+            "${LinkLog.short(d.address)} " + runCatching { "${notifyWake(s, d, c)} ($sub)" }.getOrElse { "failed (${it.javaClass.simpleName})" }
         }
     }
 
@@ -537,7 +552,7 @@ class BlePeripheral(private val ctx: Context, private val onTransport: (Transpor
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            gattPipes[device.address]?.notificationSent()
+            gattPipes[device.address]?.notificationSent(status)
         }
     }
 }
