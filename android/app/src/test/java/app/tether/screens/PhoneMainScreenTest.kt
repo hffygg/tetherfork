@@ -7,6 +7,7 @@ import android.app.role.RoleManager
 import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.Settings
+import android.view.View
 import android.widget.ImageView
 import android.widget.RadioButton
 import android.widget.Switch
@@ -174,6 +175,34 @@ class PhoneMainScreenTest {
 
     // ------------------------------------------------------------------ Settings
 
+    @Test fun settingsOffersTheCallAudioFixOnlyWhereThePhoneNeedsIt() {
+        try {
+            app.hub.helper.module = org.json.JSONObject().put("state", "not-needed")
+            val none = PhoneFixture.open(SettingsActivity::class.java).get()
+            assertFalse(texts(none).toString(), has(none, s(R.string.fix_title)))
+
+            app.hub.helper.module = org.json.JSONObject().put("state", "available")
+            val set = PhoneFixture.open(SettingsActivity::class.java).get()
+            assertTrue(texts(set).toString(), has(set, s(R.string.fix_available)))
+            tap(set, s(R.string.fix_install))
+            val d = alert()!!
+            assertTrue(dialogTexts(d).toString(), dialogTexts(d).contains(s(R.string.fix_confirm)))
+            d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); Screens.idle()
+
+            app.hub.helper.module = org.json.JSONObject().put("state", "pending")
+            val pending = PhoneFixture.open(SettingsActivity::class.java).get()
+            assertTrue(has(pending, s(R.string.fix_pending))); assertTrue(has(pending, s(R.string.fix_reboot))); assertTrue(has(pending, s(R.string.fix_remove)))
+            tap(pending, s(R.string.fix_reboot))
+            val r = alert()!!
+            assertTrue("a restart is confirmed first", dialogTexts(r).contains(s(R.string.fix_reboot_confirm)))
+            r.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); Screens.idle()
+
+            app.hub.helper.module = org.json.JSONObject().put("state", "active")
+            val on = PhoneFixture.open(SettingsActivity::class.java).get()
+            assertTrue(has(on, s(R.string.fix_active))); assertFalse(has(on, s(R.string.fix_install)))
+        } finally { app.hub.helper.module = null }
+    }
+
     @Test fun settingsHasMicCallScreenUpdatesAndLanguage() {
         val set = PhoneFixture.open(SettingsActivity::class.java).get()
         assertTrue(texts(set).toString(), has(set, s(R.string.ui_mic_out_choice)))
@@ -196,11 +225,30 @@ class PhoneMainScreenTest {
         dailySw.performClick(); Screens.idle()
         assertFalse(beforeDaily == dailySw.isChecked)
 
-        assertTrue(texts(set).toString(), has(set, s(R.string.ui_language)))
-        assertEquals(7, Screens.all(Screens.root(set)).filterIsInstance<RadioButton>().size)
+        val language = Screens.require(set, s(R.string.ui_language)).parent as View
+        assertEquals(Language.TAGS.size + 1, Screens.all(language).filterIsInstance<RadioButton>().size)
         for (tag in Language.TAGS) assertTrue(tag, has(set, Language.nativeName(tag)))
         tap(set, Language.nativeName("fa"))
         assertEquals("fa", Language.get(set))
+    }
+
+    @Test fun samsungCallForwardingIsOffByDefaultAndOnlyOnSamsung() {
+        // Other makers never see it (the mode is Samsung's own audio key).
+        val other = PhoneFixture.open(SettingsActivity::class.java).get()
+        assertFalse(texts(other).toString(), has(other, s(R.string.ui_callfwd_switch)))
+
+        org.robolectric.shadows.ShadowBuild.setManufacturer("samsung")
+        val set = PhoneFixture.open(SettingsActivity::class.java).get()
+        val sw = byDesc(set, s(R.string.ui_callfwd_switch)) as Switch
+        assertFalse("off by default", sw.isChecked)
+        assertFalse(app.hub.audio.callFwdAllowed)
+        app.prefs.edit().putString("call_fwd:" + android.os.Build.MODEL, "failed").apply()
+        sw.performClick(); Screens.idle()
+        assertTrue(app.prefs.getBoolean(Hub.PREF_CALL_FWD, false))
+        assertTrue(app.hub.audio.callFwdAllowed)
+        assertEquals("turning it on tries it anew", null, app.hub.audio.callFwdMemory())
+        sw.performClick(); Screens.idle()
+        assertFalse(app.hub.audio.callFwdAllowed)
     }
 
     // ------------------------------------------------------------------ Help and diagnostics

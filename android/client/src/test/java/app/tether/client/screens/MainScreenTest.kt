@@ -6,6 +6,7 @@ import android.widget.ListView
 import android.widget.Switch
 import app.tether.client.R
 import app.tether.client.model.BatteryAlert
+import app.tether.client.model.CallSimSetting
 import app.tether.client.model.Problem
 import app.tether.client.screens.ClientFixture.ADA
 import app.tether.client.screens.ClientFixture.ADA_THREAD
@@ -29,6 +30,8 @@ import app.tether.client.ui.ScheduledActivity
 import app.tether.client.ui.StarredActivity
 import app.tether.client.ui.ThreadActivity
 import app.tether.client.ui.UssdActivity
+import app.tether.client.ui.callSim
+import app.tether.client.ui.textSim
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -157,7 +160,7 @@ class MainScreenTest {
     @Test fun searchFiltersConversations() {
         tab(R.string.tab_messages)
         Screens.all(Screens.root(a)).filterIsInstance<EditText>().first { it.isShown }.setText("Bob")
-        Screens.idle()
+        Screens.later(200)   // searched once typing pauses
         val rows = rowTexts(list(a)).flatten()
         assertTrue("$rows", rows.contains("Bob Test") && !rows.contains("Ada Test"))
     }
@@ -283,6 +286,27 @@ class MainScreenTest {
         assertTrue(dialogTexts(alert()!!).contains(s(R.string.link_log)))
     }
 
+    @Test fun firstCallKeepsOnlyConfirmedChecksForThisPairing() {
+        tab(R.string.tab_link)
+        tap(a, s(R.string.first_call_title))
+        assertTrue(has(a, s(R.string.first_call_disconnected)))
+        tap(a, s(R.string.first_call_ring))
+        tap(a, s(R.string.first_call_hear))
+        assertTrue(has(a, s(R.string.first_call_unconfirmed)))
+        tap(a, s(R.string.first_call_heard))
+        assertTrue(has(a, s(R.string.first_call_confirmed)))
+
+        val snapshot = app.state.toJson()
+        app.state.wipe()
+        assertEquals(0, app.state.firstCallChecks)
+        app.state.load(snapshot)
+        tap(byDesc(a, s(R.string.back)))
+        tap(a, s(R.string.first_call_title))
+        assertTrue(has(a, s(R.string.first_call_confirmed)))
+        tap(a, s(R.string.first_call_clear))
+        assertTrue(has(a, s(R.string.first_call_unconfirmed)))
+    }
+
     @Test fun theDailyUpdateCheckTurnsOnAndOff() {
         tab(R.string.tab_link)
         tap(a, s(R.string.link_diagnostics))
@@ -304,6 +328,49 @@ class MainScreenTest {
         sw().isChecked = true; Screens.idle()
         assertTrue(app.telecom.usePhoneApp)
         assertFalse(texts(a).toString(), has(a, s(R.string.phone_app_off)))
+    }
+
+    /** Link › SIM for calls (#81): the phone's default until changed; "Ask every time" makes a contact's Call ask. */
+    @Test fun simForCallsIsChosenAndAskEveryTimeAsksBeforeACall() {
+        tab(R.string.tab_link)
+        assertTrue(texts(a).toString(), has(a, s(R.string.call_sim_help)))
+        tap(byDesc(a, s(R.string.call_sim) + ", " + s(R.string.call_sim_default)))
+        var d = alert()!!
+        fun items(d: AlertDialog) = (0 until d.listView.adapter.count).map { Screens.plain(d.listView.adapter.getItem(it).toString()) }
+        assertEquals(listOf(s(R.string.call_sim_default), s(R.string.sim_n_name, 1, "Line A"), s(R.string.sim_n_name, 2, "Line B"),
+            s(R.string.call_sim_ask)), items(d))
+        d.listView.performItemClick(d.listView.adapter.getView(2, null, d.listView), 2, 2); Screens.idle()
+        assertEquals(CallSimSetting.Sim(3), app.callSim)
+        tap(byDesc(a, s(R.string.call_sim) + ", " + s(R.string.sim_n_name, 2, "Line B")))
+        d = alert()!!
+        d.listView.performItemClick(d.listView.adapter.getView(3, null, d.listView), 3, 3); Screens.idle()
+        assertEquals(CallSimSetting.Ask, app.callSim)
+
+        tab(R.string.tab_contacts)
+        val l = list(a)
+        tapRow(l, rowWith(l, "Ada Test"))
+        d = alert()!!
+        d.listView.performItemClick(d.listView.adapter.getView(0, null, d.listView), 0, 0); Screens.idle()
+        d = alert()!!
+        assertTrue(dialogTexts(d).toString(), dialogTexts(d).contains(s(R.string.call_number, app.displayName(ADA))))
+        assertEquals(listOf(s(R.string.sim_n_name, 1, "Line A"), s(R.string.sim_n_name, 2, "Line B")), items(d))
+    }
+
+    /** Link › Messages › SIM for texts (#97): the phone's default until a SIM is picked from the list. */
+    @Test fun simForTextsIsChosenFromTheSims() {
+        tab(R.string.tab_link)
+        assertTrue(texts(a).toString(), has(a, s(R.string.text_sim_help)))
+        tap(byDesc(a, s(R.string.text_sim) + ", " + s(R.string.call_sim_default)))
+        var d = alert()!!
+        fun items(d: AlertDialog) = (0 until d.listView.adapter.count).map { Screens.plain(d.listView.adapter.getItem(it).toString()) }
+        assertEquals(listOf(s(R.string.call_sim_default), s(R.string.sim_n_name, 1, "Line A"), s(R.string.sim_n_name, 2, "Line B")), items(d))
+        d.listView.performItemClick(d.listView.adapter.getView(2, null, d.listView), 2, 2); Screens.idle()
+        assertEquals(3, app.textSim)
+        assertEquals("a number without a conversation starts on it", 3, app.state.preferredSim("+10000000007", app.textSim))
+        tap(byDesc(a, s(R.string.text_sim) + ", " + s(R.string.sim_n_name, 2, "Line B")))
+        d = alert()!!
+        d.listView.performItemClick(d.listView.adapter.getView(0, null, d.listView), 0, 0); Screens.idle()
+        assertNull(app.textSim)
     }
 
     @Test fun batteryAlertLevelIsChosenFromAList() {

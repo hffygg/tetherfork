@@ -69,8 +69,8 @@ class HelperFramesTest {
     @Test fun frameTypesNeverChange() {
         // The app (HelperBridge) has its own copy of these numbers; an installed app talks to a helper from its own APK,
         // but a renumbered type would silently break the pair if only one side changed.
-        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18),
-            listOf(F.HELLO, F.START, F.STOP, F.DOWN, F.UP, F.INFO, F.PROBE, F.QUIT, F.SELFTEST, F.AUTH, F.NET, F.CHALLENGE, F.PROOF, F.LOCAL, F.CALL, F.DIAG, F.SCREEN))
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19),
+            listOf(F.HELLO, F.START, F.STOP, F.DOWN, F.UP, F.INFO, F.PROBE, F.QUIT, F.SELFTEST, F.AUTH, F.NET, F.CHALLENGE, F.PROOF, F.LOCAL, F.CALL, F.DIAG, F.MODULE, F.SCREEN))
         assertEquals(4, HelperMain.VERSION)
     }
 
@@ -115,7 +115,7 @@ class HelperFramesTest {
         assertEquals(listOf("mute", "redirect"), UplinkCheck.Mitigation.entries.map { it.wire })
         assertEquals(listOf("down-nothing", "down-zeros", "up-stuck"), PathWatch.Event.entries.map { it.wire })
         assertEquals(listOf("waiting", "on", "reverted", "stopped"), RedirectGuard.State.entries.map { it.wire })
-        assertEquals(listOf("redirect", "vendor-mute", "open"), MicPath.Layer.entries.map { it.wire })
+        assertEquals(listOf("redirect", "vendor-mute", "android-mute", "open"), MicPath.Layer.entries.map { it.wire })
         for (v in MicPath.Verdict.entries) assertEquals(v, MicPath.Verdict.of(v.wire))
         for (r in MicPath.Redirect.entries) assertEquals(r, MicPath.Redirect.of(r.wire))
         assertNull(MicPath.Verdict.of(null)); assertNull(MicPath.Redirect.of("CALL_REDIRECT"))

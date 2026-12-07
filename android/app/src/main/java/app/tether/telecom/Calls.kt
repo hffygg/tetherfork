@@ -22,6 +22,7 @@ import app.tether.R
 import app.tether.TetherApp
 import app.tether.core.CallInfo
 import app.tether.core.OldAndroid
+import app.tether.link.LinkLog
 import app.tether.ui.CallActivity
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -119,6 +120,36 @@ object CallRegistry {
         endedIds.add(cid)
         listeners.forEach { it(info(c, cid).copy(state = "ended")) }
         firstOutgoing.remove(c)
+        progress.forget(cid)
+    }
+
+    /** Whether the far end of each outgoing call rings (`alerting` in its state). */
+    internal val progress = CallProgress()
+
+    private val dialingStates = setOf(Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_PULLING_CALL)
+
+    private fun onTestLine(c: Call) = runCatching { c.details.accountHandle == TestConnectionService.handle(app) }.getOrDefault(false)
+
+    /** The outgoing call still dialing, on a SIM or on the test line ([testLine]); null when there is none or several. */
+    private fun dialingOut(testLine: Boolean): Call? =
+        active().singleOrNull { it.isOutgoing() && it.stateCompat() in dialingStates && onTestLine(it) == testLine }
+
+    /**
+     * The helper's precise call state (INFO `precise` `{sub, fg, …}`): a SIM's foreground call changed. "alerting" (the
+     * far end rings) and "dialing" mark the outgoing SIM call; its state goes out again when its `alerting` changed.
+     */
+    fun precise(p: org.json.JSONObject) = main.post { noteProgress(dialingOut(testLine = false), p.optString("fg"), early = true) }
+
+    /** The test line's stand-in for the network's progress (debug hooks only): [fg] for its outgoing call. */
+    fun testProgress(fg: String) = main.post { noteProgress(dialingOut(testLine = true), fg, early = false) }
+
+    private fun noteProgress(c: Call?, fg: String, early: Boolean) {
+        val cid = c?.let { table.idOf(it) }
+        if (cid == null && !early) return
+        if (progress.note(cid, fg, android.os.SystemClock.elapsedRealtime()) && c != null && cid != null) {
+            LinkLog.add("call $cid: " + if (fg == "alerting") "the far end rings (alerting)" else "the network dials (precise state $fg)")
+            publish(c)
+        }
     }
 
     /**
@@ -168,9 +199,12 @@ object CallRegistry {
         // No contacts query here: this runs on the ring path. The iPhone resolves names from its synced contacts.
         val name = (if (Build.VERSION.SDK_INT >= 30) d.contactDisplayName else null)?.takeIf { it.isNotBlank() } ?: d.callerDisplayName?.takeIf { it.isNotBlank() }
         val dir = if (c.isOutgoing()) "out" else "in"
-        return CallInfo(cid, num, name, stateName(c.stateCompat()), dir, app.sims.subFor(d.accountHandle),
+        val state = c.stateCompat()
+        val alerting = progress.alerting(cid, c.isOutgoing() && state in dialingStates, android.os.SystemClock.elapsedRealtime(),
+            adoptEarly = !onTestLine(c))
+        return CallInfo(cid, num, name, stateName(state), dir, app.sims.subFor(d.accountHandle),
             d.connectTimeMillis.takeIf { it > 0 }, d.disconnectCause?.reason?.takeIf { it.isNotBlank() },
-            d.can(Call.Details.CAPABILITY_HOLD), d.disconnectCause?.let { CallTone.of(it.tone) })
+            d.can(Call.Details.CAPABILITY_HOLD), d.disconnectCause?.let { CallTone.of(it.tone) }, alerting)
     }
 
     fun answer(cid: String) = table[cid]?.answer(VideoProfile.STATE_AUDIO_ONLY) != null
@@ -213,6 +247,36 @@ object CallRegistry {
 
     /** Earpiece / wired headset, speaker or Bluetooth ([CallScreen.routes]). */
     fun route(r: Int) = service?.setAudioRoute(r) != null
+
+    /** This phone took the current calls off Bluetooth for the client ([BridgedRoute]); cleared when no call is left. */
+    @Volatile private var tookOffBluetooth = false
+
+    /**
+     * Keeps a bridged call off Bluetooth and puts it back there once the call's audio is on this phone again
+     * ([BridgedRoute]). [bridged]: the call's audio is on the client. Called when the audio's owner changes and when
+     * Telecom's route changes; does nothing without calls or a bound service.
+     */
+    fun keepBridgedOffBluetooth(bridged: Boolean) {
+        main.post {
+            runCatching {
+                if (active().isEmpty()) { tookOffBluetooth = false; return@post }
+                val s = service ?: return@post
+                val a = s.callAudioState ?: return@post
+                when (BridgedRoute.decide(bridged, a.route, a.supportedRouteMask, tookOffBluetooth)) {
+                    BridgedRoute.Step.OffBluetooth -> {
+                        s.setAudioRoute(CallAudioState.ROUTE_WIRED_OR_EARPIECE); tookOffBluetooth = true
+                        Log.i(TAG, "bridged call: taken off Bluetooth (its audio is on the client)")
+                        LinkLog.add("call audio: the call was on a Bluetooth device of this phone: moved to the earpiece while the client has the call")
+                    }
+                    BridgedRoute.Step.BackToBluetooth -> {
+                        s.setAudioRoute(CallAudioState.ROUTE_BLUETOOTH); tookOffBluetooth = false
+                        Log.i(TAG, "call back on this phone: put back on Bluetooth")
+                    }
+                    BridgedRoute.Step.Nothing -> {}
+                }
+            }.onFailure { Log.w(TAG, "bridged route: ${it.javaClass.simpleName}") }
+        }
+    }
 
     /** Telecom waits for the phone app to pick the SIM for this outgoing call (dual SIM set to "ask every time"). */
     fun needsAccount(cid: String): Boolean = table[cid]?.stateCompat() == Call.STATE_SELECT_PHONE_ACCOUNT
@@ -322,6 +386,12 @@ class TetherInCallService : InCallService() {
         if (CallRegistry.list().isEmpty()) CallRegistry.callScreenSeen = false
         // The notification follows the call that is left: a declined waiting call left its Answer / Decline behind.
         showCallUi()
+    }
+
+    /** A bridged call that Telecom puts on a Bluetooth device of this phone goes back to the earpiece ([BridgedRoute]). */
+    override fun onCallAudioStateChanged(audioState: CallAudioState?) {
+        super.onCallAudioStateChanged(audioState)
+        runCatching { CallRegistry.keepBridgedOffBluetooth(!(application as TetherApp).hub.callOnPhone()) }
     }
 
     /** Telecom's "show the call screen" (another app's in-call button, TelecomManager.showInCallScreen). */

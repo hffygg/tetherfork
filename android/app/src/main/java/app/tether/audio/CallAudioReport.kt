@@ -32,7 +32,8 @@ object CallAudioReport {
             info.str("injectSwitched")?.let { append("; injection switched during the call: ").append(it) }
             val wait = info.optLong("openWaitMs", -1)
             if (wait >= 1000) append("; opened ").append("%.1f".format(wait / 1000.0)).append(" s after the start (waited for the call's audio)")
-            append("; ").append(micLine(u, setting, memory, info.optJSONObject("mic"), canMute))
+            // Samsung's call-forwarding mode takes the phone's mic out of the call itself.
+            append("; ").append(if (inject == "callfwd") "phone mic out of the call (call forwarding)" else micLine(u, setting, memory, info.optJSONObject("mic"), canMute))
             info.str("earpiece")?.let { append("; earpiece ").append(it) }
             info.optJSONObject("voiceVolume")?.let { v -> volumeText(v)?.let { append(" (").append(it).append(')') } }
             val other = errors - injectErrors.toSet()
@@ -57,6 +58,17 @@ object CallAudioReport {
             (stats.str("injectSwitched")?.let { "; switched $it" } ?: "")
     }
 
+    /**
+     * The client's own voice found coming back in the capture (#76) and cut, for the call's figures; empty when the
+     * helper found none (or is older).
+     */
+    fun echoSummary(stats: JSONObject): String {
+        val e = stats.optJSONObject("echo") ?: return ""
+        if (!e.optBoolean("found")) return ""
+        return "; echo of the client's voice in the capture (delay ${e.optInt("lagMs")} ms, ${e.optInt("levelDb")} dB, r ${e.optDouble("r")}): " +
+            "cut ${"%.1f".format(java.util.Locale.ROOT, e.optInt("cutMs") / 1000.0)} s"
+    }
+
     /** Whether and how the phone's own microphone is kept out of the call (a redirect mode, [mic]) or muted, and why. */
     fun micLine(u: JSONObject?, setting: Boolean, memory: LocalMutes.Memory?, mic: JSONObject? = null,
                 canMute: Boolean = true): String = when {
@@ -68,7 +80,11 @@ object CallAudioReport {
         mic != null && mic.optString("setting") == "open" -> "phone mic open (setting open)"
         mic != null && mic.optString("setting") == "auto" && u?.optBoolean("micMuted") != true -> "phone mic open (${mic.optString("note")})"
         u == null -> "phone mic mute unknown (old helper)"
-        u.optBoolean("micMuted") -> "phone mic MUTED via " + (if (u.optBoolean("telecomMicMute")) "Android (Telecom)" else "the vendor key") +
+        u.optBoolean("micMuted") -> "phone mic MUTED via " + when {
+            u.optBoolean("telecomMicMute") -> "Android (Telecom)"
+            u.optBoolean("codecMicMute") -> "the codec's mic inputs (root)"
+            else -> "the vendor key"
+        } +
             (if (mic?.optString("setting") == "auto") " (automatic: ${mic.optString("note").ifEmpty { "no redirect mode" }})" else "") + when {
                 u.optString("state") == "checking" -> ", uplink check running"
                 u.optBoolean("kept") -> ", kept although the uplink cannot be checked (the vendor key is known to keep the injected voice)"
@@ -131,5 +147,34 @@ object CallAudioReport {
         return if (downFrames >= 250 && speech == 0)
             "call audio: the phone captured $downFrames frames of the call without any speech in them: the other side was silent, or this phone gives Tether only a quiet copy of the call's audio"
         else null
+    }
+
+    // ---------------------------------------------------------------- Samsung's call-forwarding mode
+
+    /** A link-log line from the helper's `callFwd` INFO: switched on, given up, or off and why. */
+    fun callFwdLine(f: JSONObject): String = when (f.optString("state")) {
+        "on" -> "call audio: call forwarding on (${f.optString("switch")} switch): this phone's microphone and earpiece are out of the call"
+        "failed" -> "call audio: call forwarding tried, no switch took: this phone's own microphone stays in the call"
+        else -> buildString {
+            append("call audio: call forwarding off (${f.str("offReason") ?: "call-end"})")
+            if (f.has("downRmsDb")) append(", far end %.1f dBFS".format(java.util.Locale.US, f.getDouble("downRmsDb")))
+            append(if (f.optBoolean("carriedBoth")) ", both ways" else ", not confirmed both ways")
+        }
+    }
+
+    /** The problem report's line: the last use of the mode and what this phone remembers; no numbers, names or texts. */
+    fun callFwdReport(last: JSONObject?, memory: CallForwardMemory.Value?): String {
+        if (last == null && memory == null) return "not used yet"
+        val parts = ArrayList<String>()
+        if (last != null) {
+            parts += "switch ${last.str("switch") ?: "none"}"
+            parts += "state ${last.optString("state")}"
+            if (last.has("onAt") && last.has("offAt")) parts += "on ${(last.getLong("offAt") - last.getLong("onAt")) / 1000} s"
+            last.str("offReason")?.let { parts += "off: $it" }
+            if (last.has("downRmsDb")) parts += "far end %.1f dBFS".format(java.util.Locale.US, last.getDouble("downRmsDb"))
+            parts += if (last.optBoolean("carriedBoth")) "both ways" else "not confirmed both ways"
+        }
+        parts += "remembered ${memory?.wire ?: "nothing"}"
+        return parts.joinToString(", ")
     }
 }

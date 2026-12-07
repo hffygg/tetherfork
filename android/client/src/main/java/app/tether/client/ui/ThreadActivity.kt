@@ -3,8 +3,6 @@ package app.tether.client.ui
 import app.tether.client.model.NumberShape
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.util.Linkify
@@ -14,9 +12,12 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import app.tether.client.R
+import app.tether.client.copyText
 import app.tether.client.model.ScheduleTimes
 import app.tether.client.model.ScheduledText
 import app.tether.client.model.ThreadLayout
+import app.tether.client.model.ThreadSearch
+import app.tether.client.model.verificationCode
 import app.tether.core.Sms
 
 /**
@@ -35,6 +36,8 @@ class ThreadActivity : Activity() {
     private lateinit var sendButton: View
     private var sub: Int? = null
     private var lastCount = -1
+    /** The next render scrolls to the end (a text was just sent). */
+    private var toEnd = false
     /** The first text that was unread when the conversation opened (the "Unread messages" line goes above it). */
     private var unreadFrom: Long? = null
     private var unreadChecked = false
@@ -52,12 +55,23 @@ class ThreadActivity : Activity() {
     private var backCb: Any? = null
     /** A text to show when the conversation opens (from the Starred screen): scrolled to and briefly lit. */
     private var focus: Long? = null
+    /** Search in this chat: its bar (in place of [header]), what is typed, the texts that hold it and the one shown. */
+    private lateinit var searchBar: LinearLayout
+    private lateinit var searchInput: EditText
+    private lateinit var searchCount: android.widget.TextView
+    private var searching = false
+    private var searchQuery = ""
+    private var searchIds: List<Long> = emptyList()
+    private var searchIdSet: Set<Long> = emptySet()
+    private var searchAt: Long? = null
+    private val threadSearch = ThreadSearch()
+    private val runSearch = Runnable { if (!isFinishing) searchNow() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         address = intent.getStringExtra(EXTRA_ADDRESS) ?: run { finish(); return }
         thread = intent.getLongExtra(EXTRA_THREAD, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE } ?: app.state.threadFor(address) ?: Long.MIN_VALUE
-        sub = app.state.preferredSim(address)
+        sub = app.state.preferredSim(address, app.textSim)
         focus = intent.getLongExtra(EXTRA_FOCUS, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }
         // A text sent into a new conversation gets its real thread id with the provider row: follow it.
         app.state.onThreadMoved = { from, to -> if (from == thread) thread = to }
@@ -69,9 +83,36 @@ class ThreadActivity : Activity() {
             setOnLongClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); copyNumber(); true }
         }
         header.addView(title.weight())
-        header.addView(iconButton(R.drawable.ic_call, getString(R.string.call), R.color.accent) { app.dial(address, sub) })
+        header.addView(iconButton(R.drawable.ic_search, getString(R.string.search_in_chat)) { openSearch() })
+        header.addView(iconButton(R.drawable.ic_call, getString(R.string.call), R.color.accent) { callChoosingSim(address, rememberedFor = address) })
         header.addView(iconButton(R.drawable.ic_more_vert, getString(R.string.more_options)) { menu() })
         root.addView(header)
+        searchBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), dp(4), dp(4)); visibility = View.GONE
+        }
+        searchInput = EditText(this).apply {
+            hint = getString(R.string.search_in_chat); setSingleLine(); setTextColor(col(R.color.text)); setHintTextColor(col(R.color.muted))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            // The keyboard's search key: the next older match.
+            setOnEditorActionListener { _, _, _ -> moveMatch(older = true); true }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                // Searched once typing pauses (150 ms), not on every letter.
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    searchQuery = e?.toString() ?: ""
+                    searchBar.removeCallbacks(runSearch); searchBar.postDelayed(runSearch, 150)
+                }
+            })
+        }
+        searchCount = label("", R.color.muted, 13f).apply { setPadding(dp(4), 0, dp(4), 0) }
+        searchBar.addView(iconButton(R.drawable.ic_arrow_back, getString(R.string.search_close)) { closeSearch() })
+        searchBar.addView(searchInput.weight())
+        searchBar.addView(searchCount)
+        searchBar.addView(iconButton(R.drawable.ic_expand_less, getString(R.string.search_older)) { moveMatch(older = true) })
+        searchBar.addView(iconButton(R.drawable.ic_expand_more, getString(R.string.search_newer)) { moveMatch(older = false) })
+        root.addView(searchBar)
         selBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(8), dp(4), dp(4)); visibility = View.GONE
@@ -139,6 +180,9 @@ class ThreadActivity : Activity() {
         s.openThread = thread
         title.text = app.displayName(address)
         val sims = s.sims
+        // A text from the other side on another SIM moves the conversation, so the reply goes out on it (TextSim);
+        // a SIM picked with the button is the conversation's until then.
+        sub = s.preferredSim(address, app.textSim)
         simButton.visibility = if (sims.size > 1) View.VISIBLE else View.GONE
         simButton.text = sims.firstOrNull { it.sub == sub }?.let { it.name.ifEmpty { getString(R.string.sim_n, it.slot + 1) } } ?: getString(R.string.sim)
         val msgs = if (thread == Long.MIN_VALUE) emptyList() else s.messages(thread)
@@ -148,7 +192,15 @@ class ThreadActivity : Activity() {
         s.markRead(thread)
         showSim = s.sims.size > 1 && msgs.mapTo(HashSet()) { it.sub }.size > 1
         val items = ThreadLayout.build(msgs, ::dayStart, unreadFrom).also { items = it }
-        val atEnd = list.lastVisiblePosition >= list.count - 2
+        if (searching) {
+            searchIds = threadSearch.matches(msgs, searchQuery); searchIdSet = searchIds.toHashSet()
+            if (searchAt !in searchIdSet) searchAt = searchIds.lastOrNull()
+            showCount()
+        }
+        val atEnd = list.count == 0 || list.lastVisiblePosition >= list.count - 2
+        // Where the reader is, kept when the rows are rebuilt (a new adapter starts at the end of a bottom-stacked list).
+        val keepAt = list.firstVisiblePosition
+        val keepTop = list.getChildAt(0)?.top ?: 0
         // The texts waiting to be sent by the Android phone come last, as dashed bubbles.
         val waiting = s.scheduledFor(address)
         val rows: List<Any> = items + waiting
@@ -168,8 +220,12 @@ class ThreadActivity : Activity() {
             list.postDelayed({ focus = null; render() }, 1600)
         } else if (first && unreadAt >= 0) list.setSelectionFromTop(unreadAt, dp(8))
         // New texts: followed when the end was in sight, or when it is one sent from here; otherwise the place is kept.
-        else if (first || (msgs.size + waiting.size > lastCount && (atEnd || msgs.lastOrNull()?.let(ThreadLayout::mine) == true)))
+        else if (first || toEnd || (msgs.size + waiting.size > lastCount && (atEnd || msgs.lastOrNull()?.let(ThreadLayout::mine) == true))) {
+            // After the rows are laid out, so the newest text (and the space under it) is fully in view.
             list.setSelection(rows.size - 1)
+            list.post { list.setSelection(list.count - 1) }
+        } else list.setSelectionFromTop(keepAt, keepTop)
+        toEnd = false
         lastCount = msgs.size + waiting.size
         list.post { updatePinned() }
     }
@@ -254,7 +310,7 @@ class ThreadActivity : Activity() {
             setPadding(dp(12), dp(if (item.startsRun) 8 else 2), dp(12), dp(2))
             // Selected: the whole row tinted, as Telegram does.
             if (isPicked) setBackgroundColor(android.content.res.ColorStateList.valueOf(col(R.color.accent)).withAlpha(0x26).defaultColor)
-            else if (m.id == focus) setBackgroundColor(android.content.res.ColorStateList.valueOf(col(R.color.warn)).withAlpha(0x2E).defaultColor)
+            else if (m.id == focus || m.id == searchAt) setBackgroundColor(android.content.res.ColorStateList.valueOf(col(R.color.warn)).withAlpha(0x2E).defaultColor)
             setOnLongClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); onLong(m); true }
             setOnClickListener { if (picked != null) toggle(m.id) }
         }
@@ -280,6 +336,11 @@ class ThreadActivity : Activity() {
                 Linkify.addLinks(sp, Linkify.WEB_URLS or Linkify.PHONE_NUMBERS or Linkify.EMAIL_ADDRESSES)
                 for (link in sp.getSpans(0, sp.length, android.text.style.URLSpan::class.java)) {
                     if (link.url.startsWith("tel:") && NumberShape.isNotAPhoneNumber(sp.substring(sp.getSpanStart(link), sp.getSpanEnd(link)))) sp.removeSpan(link)
+                }
+                // Search in this chat: what was typed marked in each text that holds it.
+                if (searching && m.id in searchIdSet) for (r in ThreadSearch.spans(m.body, searchQuery)) {
+                    sp.setSpan(android.text.style.BackgroundColorSpan(android.content.res.ColorStateList.valueOf(col(R.color.warn)).withAlpha(0x80).defaultColor),
+                        r.first, r.last + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
             // Links in the bubble's own text colour on our teal bubbles: in the accent colour they were invisible there, so a
@@ -316,7 +377,15 @@ class ThreadActivity : Activity() {
         if (mine) side?.let { wrap.addView(it) }
         wrap.addView(body, LinearLayout.LayoutParams(-2, -2))
         if (!mine) side?.let { wrap.addView(it) }
-        return wrap
+        val code = if (picking) null else m.verificationCode()
+        if (code == null) return wrap
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(wrap, LinearLayout.LayoutParams(-1, -2))
+            addView(button(getString(R.string.copy_code), Look.TEXT, iconId = R.drawable.ic_copy) {
+                copyText(code, sensitive = true)
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+        }
     }
 
     /**
@@ -347,8 +416,9 @@ class ThreadActivity : Activity() {
      */
     private fun selectionBar(msgs: List<Sms>) {
         val set = picked
-        watchBack(set != null)
-        header.visibility = if (set == null) View.VISIBLE else View.GONE
+        watchBack(set != null || searching)
+        header.visibility = if (set == null && !searching) View.VISIBLE else View.GONE
+        searchBar.visibility = if (set == null && searching) View.VISIBLE else View.GONE
         selBar.visibility = if (set == null) View.GONE else View.VISIBLE
         selBar.removeAllViews()
         if (set == null) return
@@ -366,18 +436,12 @@ class ThreadActivity : Activity() {
             s.deleteMessages(listOf(m.id)); s.sendSms(address, m.body, sub); stopPicking() } }
         act(if (allStarred) R.drawable.ic_star else R.drawable.ic_star_border, getString(if (allStarred) R.string.unstar else R.string.star),
             if (allStarred) R.color.warn else R.color.text) { s.setStarred(sel.map { it.id }, !allStarred); stopPicking() }
-        act(R.drawable.ic_copy, getString(R.string.copy)) { copy(sel.joinToString("\n\n") { it.body }); stopPicking() }
+        act(R.drawable.ic_copy, getString(R.string.copy)) { copyText(sel.joinToString("\n\n") { it.body }); stopPicking() }
         act(R.drawable.ic_delete, getString(R.string.delete), R.color.bad) {
             AlertDialog.Builder(this).setMessage(getString(R.string.delete_texts_confirm, sel.size))
                 .setPositiveButton(R.string.delete) { _, _ -> s.deleteMessages(sel.map { it.id }); stopPicking() }
                 .setNegativeButton(android.R.string.cancel, null).show()
         }
-    }
-
-    private fun copy(text: String) {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("text", text))
-        // Android 13+ shows its own "copied" confirmation.
-        if (android.os.Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(this, R.string.copied, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     /** Part of a text: the text, selectable (hold a word, drag the handles, Copy), or Copy all. */
@@ -392,7 +456,7 @@ class ThreadActivity : Activity() {
             addView(android.widget.ScrollView(context).apply { addView(tv) })
         }
         AlertDialog.Builder(this).setTitle(R.string.select_text).setView(box)
-            .setPositiveButton(R.string.copy_all) { _, _ -> copy(m.body); stopPicking() }
+            .setPositiveButton(R.string.copy_all) { _, _ -> copyText(m.body); stopPicking() }
             .setNegativeButton(R.string.done_selecting, null).show()
     }
 
@@ -401,14 +465,14 @@ class ThreadActivity : Activity() {
         if (android.os.Build.VERSION.SDK_INT < 33) return
         val d = onBackInvokedDispatcher
         if (on && backCb == null) {
-            val cb = android.window.OnBackInvokedCallback { stopPicking() }
+            val cb = android.window.OnBackInvokedCallback { if (picked != null) stopPicking() else closeSearch() }
             d.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb); backCb = cb
         } else if (!on) (backCb as? android.window.OnBackInvokedCallback)?.let { d.unregisterOnBackInvokedCallback(it); backCb = null }
     }
 
     @Deprecated("Android 12 and older; newer ones use watchBack()")
     override fun onBackPressed() {
-        if (picked != null) stopPicking() else @Suppress("DEPRECATION") super.onBackPressed()
+        if (picked != null) stopPicking() else if (searching) closeSearch() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     private fun pickSim() {
@@ -461,6 +525,7 @@ class ThreadActivity : Activity() {
         val text = input.text.toString()
         if (text.isBlank()) return
         app.state.sendSms(address, text, sub)
+        toEnd = true   // what you send is always shown, also when you had scrolled up to read
         if (thread == Long.MIN_VALUE) thread = app.state.threadFor(address) ?: thread
         input.setText("")
         render()
@@ -484,6 +549,56 @@ class ThreadActivity : Activity() {
     }
 
     /** The sender's number (or name, for a sender that has no number) to the clipboard. */
+    /** Search in this chat: the bar in place of the header, the keyboard up. */
+    private fun openSearch() {
+        if (picked != null) return
+        searching = true
+        render()
+        searchInput.requestFocus()
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(searchInput, 0)
+    }
+
+    private fun closeSearch() {
+        searchBar.removeCallbacks(runSearch)
+        searching = false; searchQuery = ""; searchIds = emptyList(); searchIdSet = emptySet(); searchAt = null
+        searchInput.setText("")
+        searchBar.removeCallbacks(runSearch)
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(searchInput.windowToken, 0)
+        render()
+    }
+
+    /** Finds what is typed: the newest text that holds it is shown first. */
+    private fun searchNow() {
+        if (!searching) return
+        val msgs = if (thread == Long.MIN_VALUE) emptyList() else app.state.messages(thread)
+        searchIds = threadSearch.matches(msgs, searchQuery); searchIdSet = searchIds.toHashSet()
+        searchAt = searchIds.lastOrNull()
+        render(); showMatch()
+    }
+
+    /** The next older (or newer) text that holds what is typed; it goes round at either end. */
+    private fun moveMatch(older: Boolean) {
+        if (searchBar.handler?.hasCallbacks(runSearch) == true) { searchBar.removeCallbacks(runSearch); searchNow() }
+        searchAt = ThreadSearch.step(searchIds, searchAt, older) ?: return
+        render(); showMatch()
+    }
+
+    private fun showCount() {
+        searchCount.text = when {
+            searchQuery.isBlank() -> ""
+            searchIds.isEmpty() -> getString(R.string.search_none)
+            else -> getString(R.string.search_count, searchIds.indexOf(searchAt) + 1, searchIds.size)
+        }
+    }
+
+    /** Scrolls to the match shown, a third of the way down the list. */
+    private fun showMatch() {
+        showCount()
+        val id = searchAt ?: return
+        val at = items.indexOfFirst { it is ThreadLayout.Item.Msg && it.sms.id == id }
+        if (at >= 0) list.post { list.setSelectionFromTop(at, list.height / 3) }
+    }
+
     private fun copyNumber() {
         getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("number", address))
         android.widget.Toast.makeText(this, R.string.copied, android.widget.Toast.LENGTH_SHORT).show()

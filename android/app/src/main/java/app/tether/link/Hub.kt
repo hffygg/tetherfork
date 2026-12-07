@@ -11,11 +11,13 @@ import app.tether.adb.HelperLife
 import app.tether.ui.NoCallAudio
 import app.tether.audio.AudioRestart
 import app.tether.audio.CallAudioReport
+import app.tether.audio.CallForwardMemory
 import app.tether.audio.DiagStore
 import app.tether.audio.HelperBridge
 import app.tether.audio.OpusCodec
 import app.tether.audio.Spacing
 import app.tether.audio.PcmuCodec
+import app.tether.audio.UplinkPreference
 import app.tether.audio.VoiceCodec
 import app.tether.core.AudioFrame
 import app.tether.core.CallInfo
@@ -57,6 +59,10 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         /** "This phone's microphone during bridged calls": MicPath.Setting auto (default) | mute | open (issue #2). */
         const val PREF_MIC = "phone_mic"
         const val PREF_CALL_SCREEN = "call_screen_bridged"
+        /** Settings › "Samsung call forwarding" (issue #34, off by default): the helper may use Samsung's call-forwarding mode. */
+        const val PREF_CALL_FWD = "call_fwd_allowed"
+        /** The helper said the call-forwarding mode went on and has not yet said it is off again (survives app restarts). */
+        const val PREF_CALL_FWD_MAYBE_ON = "call_fwd_maybe_on"
         const val PREF_SAVED_VOLUME = "call_volume_before_bridge"
         /** Debug flag (adb): validate send/dial/add without touching the radio or the provider. */
         @Volatile var dryRun = false
@@ -67,6 +73,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
     /** The client call audio goes to, else any connected client (UI / notification). */
     val conn: Connection? get() = audio.target ?: targets().firstOrNull()
     val helper = HelperBridge(app)
+    internal val uplinkPreference = UplinkPreference(app.prefs)
     /** "Share VPN" proxy on the tethering interfaces (see ShareProxy). */
     val share = ShareProxy(app).apply { sharing = app.prefs.getBoolean("share_vpn", false) }
     /** Carrier codes, "find my phone" and the ringer (iPhone Link tab › Phone). */
@@ -99,7 +106,8 @@ class Hub(private val app: TetherApp) : ConnectionListener {
 
     /** Whether the phone shows its own call screen for the call now (the "show it while bridged" setting, AudioOwner). */
     fun showsCallScreen(): Boolean =
-        AudioOwner.showsPhoneScreen(app.prefs.getBoolean(PREF_CALL_SCREEN, true), audio.owner, helper.audioBlocked() || audio.givenBack)
+        AudioOwner.showsPhoneScreen(app.prefs.getBoolean(PREF_CALL_SCREEN, true), audio.owner, helper.audioBlocked() || audio.givenBack,
+            ringingWithClient = CallRegistry.list().any { it.state == "ringing" } && targets(real = true).isNotEmpty())
     /** Whether the calls' audio is on the phone itself (AudioOwner.onPhone): its call screen then has every control. */
     /** "Take the call here" on the phone's call screen: the call's audio leaves the client for this phone. */
     fun takeCallHere() = audio.takeHere()
@@ -159,12 +167,19 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         if (!started.compareAndSet(false, true)) return
         extensions.start()
         helper.listen()
-        helper.onChange = { refresh(); bg { pushStatus() } }
+        helper.onChange = {
+            // A starting helper switched off any call-forwarding mode Tether left on: nothing left to watch for.
+            if (helper.hello?.optBoolean("callFwdLeft", true) == false) audio.callFwdCleared()
+            refresh(); bg { pushStatus() }
+        }
         helper.onInfo = { audio.onHelperInfo(it) }
+        helper.onCallFwd = { audio.onHelperCallFwd(it) }
         helper.onUplink = { audio.onHelperUplink(it) }
         helper.onMic = { audio.onHelperMic(it) }
         helper.onPath = { audio.onHelperPath(it) }
         helper.onDiag = { audio.onHelperDiag(it) }
+        // The network's progress of a SIM call (precise call state): `alerting` in its state, for the clients' ringback.
+        helper.onPrecise = { CallRegistry.precise(it) }
         // Airplane mode switched on from a client before a restart: keep the fail-safe running.
         if (app.prefs.getBoolean("airplane_by_tether", false)) bg { airplaneFailSafe(true) }
         // Call events go out from the Telecom callback itself, ahead of anything queued (ring latency).
@@ -509,43 +524,61 @@ class Hub(private val app: TetherApp) : ConnectionListener {
     private fun sync(c: Connection, smsSince: Long, callsSince: Long, contactsVersion: String) {
         val t0 = SystemClock.elapsedRealtime()
         val sms = app.sms.since(smsSince)
-        // During a call, small pages: a big record would hold the next audio frames up (one record goes out whole).
-        val weight = if (audio.running) 1500 else PAGE_WEIGHT
+        // Small pages on GATT even before a call: once a record starts, audio must wait for it to finish.
+        val gatt = c.transport.label == "gatt"
+        val weight = if (gatt || audio.running) 1500 else PAGE_WEIGHT
         val smsPages = paginate(sms, weight) { 120 + it.body.length * 3 }
         smsPages.forEachIndexed { i, p ->
-            c.send(Message(T.SMS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < smsPages.size - 1)))
+            c.send(Message(T.SMS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < smsPages.size - 1)), bulk = true)
         }
         val calls = app.callLog.since(callsSince)
         val callPages = paginate(calls, weight) { 110 }
         callPages.forEachIndexed { i, p ->
-            c.send(Message(T.CALLS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < callPages.size - 1)))
+            c.send(Message(T.CALLS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() })).put("more", i < callPages.size - 1)), bulk = true)
         }
         val version = app.contacts.version()
-        if (version != contactsVersion) {
-            val contacts = app.contacts.all()
+        // A full snapshot replaces the client's contacts, including any copies made in iPhone Contacts.
+        val contacts = if (version != null && version != contactsVersion) app.contacts.readAll() else null
+        if (contacts != null) {
             val pages = paginate(contacts, weight) { it.weight() }
             pages.forEachIndexed { i, p ->
                 c.send(Message(T.CONTACTS_BATCH, JSONObject().put("items", JSONArray(p.map { it.json() }))
-                    .put("more", i < pages.size - 1).put("version", version).put("full", true)))
+                    .put("more", i < pages.size - 1).put("version", version).put("full", true)), bulk = true)
             }
         }
-        // What still exists (rows deleted on the Android phone or by the other client disappear on this client too),
-        // and the block / mute lists.
+        sendSyncIds(c)
+        c.send(Message(T.LISTS, app.lists.json()), bulk = true)
+        c.send(Message(T.SMS_SCHEDULED, app.scheduled.json()), bulk = true)
+        app.sms.unreadIds()?.let { c.send(unreadMessage(it), bulk = true) }
+        val contactsStatus = when {
+            contacts != null -> "sent"
+            version == contactsVersion -> "unchanged"
+            else -> "unavailable"
+        }
+        Log.i(TAG, "sync: ${sms.size} sms, ${calls.size} calls, contacts $contactsStatus " +
+            "in ${SystemClock.elapsedRealtime() - t0} ms")
+    }
+
+    private fun sendSyncIds(c: Connection) {
+        // Clients delete any cached row missing from these lists. Only reconcile when both reads succeeded.
+        val sms = app.sms.allIds()
+        val calls = app.callLog.allIds()
+        if (sms == null || calls == null) {
+            Log.w(TAG, "sync: skipped history reconciliation because a provider could not be read")
+            return
+        }
         // Paged so even a phone with thousands of gaps stays under the record limit (one page in the usual case).
-        val sr = idRanges(app.sms.allIds()); val cr = idRanges(app.callLog.allIds())
-        val per = 1400 // ≤ ~2 × 1400 × 18 bytes even with 8-digit ids: well under the 65,000-byte record cap
+        val sr = idRanges(sms); val cr = idRanges(calls)
+        // ≤ ~2 × 1400 × 18 bytes even with 8-digit ids: well under the 65,000-byte record cap. GATT yields sooner to
+        // the next urgent record with small pages.
+        val per = if (c.transport.label == "gatt") 32 else 1400
         val pages = maxOf(1, (maxOf(sr.length(), cr.length()) + per - 1) / per)
         for (i in 0 until pages) {
             fun part(a: JSONArray) = JSONArray().apply { for (k in i * per until minOf(a.length(), (i + 1) * per)) put(a.get(k)) }
             val b = JSONObject().put("sms", part(sr)).put("calls", part(cr))
             if (pages > 1) b.put("more", i < pages - 1)
-            c.send(Message(T.SYNC_IDS, b))
+            c.send(Message(T.SYNC_IDS, b), bulk = true)
         }
-        c.send(Message(T.LISTS, app.lists.json()))
-        c.send(Message(T.SMS_SCHEDULED, app.scheduled.json()))
-        app.sms.unreadIds()?.let { c.send(unreadMessage(it)) }
-        Log.i(TAG, "sync: ${sms.size} sms, ${calls.size} calls, contacts ${if (version != contactsVersion) "sent" else "unchanged"} " +
-            "in ${SystemClock.elapsedRealtime() - t0} ms")
     }
 
     private var lastCallId = -1L
@@ -906,18 +939,46 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         val to = callTargets(info.cid)
         Log.i(TAG, "call ${info.cid} ${info.state} → ${to.size} client(s)")
         for (c in to) {
-            c.sendUrgent(Message(T.CALL_STATE, callJson(info, c)))
+            c.sendUrgent(Message(T.CALL_STATE, callJson(info, c)), pauseBulkAfter = info.state != "ended")
             // Every call change wakes a suspended iPhone app (answered on the Android phone or elsewhere: stop ringing now).
             wake(c)
         }
         // Fast link from the first ring / dial, not from audio start: the switch to a 15 ms interval takes ~1.7 s, and
         // starting the call on the idle interval (45 ms, latency 5) made its first seconds bursty (gaps up to 77 ms
         // concealed on the iPhone, measured 2026-11-22). A call that ends without audio goes back to balanced here.
+        // A call is starting: never let a call-forwarding mode left on silence it.
+        if (info.state in setOf("ringing", "dialing", "connecting")) audio.restoreCallFwdIfNeeded()
         val anyCall = CallRegistry.active().isNotEmpty()
         if (info.state in setOf("ringing", "connecting", "dialing") || (info.state == "ended" && !anyCall && audio.target == null))
             for (c in to) if (c.transport.label != "memory") LinkService.running?.peripheral?.tune(c.transport.address, high = info.state != "ended")
         audioCtl.execute { audio.reconcile() }
         refresh()
+    }
+
+    /** Links with a call-state resend after a lost record still to come ([onRecordsLost]): one at a time per link. */
+    private val lostRecordResends = ConcurrentHashMap.newKeySet<Connection>()
+    /** How long after a lost record the call states go out the second time. */
+    @Volatile internal var lostRecordResendMs = 3_000L
+
+    /**
+     * A record from this client was dropped or never arrived (protocol §4): it may have held a call command. Its calls'
+     * states go to it again now and once more [lostRecordResendMs] later (losses in between share that one), so a
+     * client that hung up or answered sees the call unchanged and asks again (HangUpGuard, AnswerGuard). Nothing is
+     * sent while there are no calls; nothing else is re-sent.
+     */
+    override fun onRecordsLost(c: Connection) {
+        if (!lostRecordResends.add(c)) return
+        bg { resendCalls(c) }
+        work.schedule({
+            lostRecordResends.remove(c)
+            runCatching { resendCalls(c) }.onFailure { Log.e(TAG, "call resend failed", it) }
+        }, lostRecordResendMs, TimeUnit.MILLISECONDS)
+    }
+
+    private fun resendCalls(c: Connection) {
+        if (!c.isUp) return
+        for (info in CallRegistry.list()) if (info.state != "ended" && c in callTargets(info.cid))
+            c.sendUrgent(Message(T.CALL_STATE, callJson(info, c)))
     }
 
     /** Re-sends every call's state (after call audio moved between clients). */
@@ -940,16 +1001,17 @@ class Hub(private val app: TetherApp) : ConnectionListener {
                 val path = audio.pathRow()
                 audio.pause()
                 try {
-                    val r = helper.request("selftest", 50) ?: JSONObject().put("methods", JSONArray())
+                    val r = helper.request("selftest", 50, JSONObject().put("callFwd", audio.callFwdAllowed && !audio.onlyTestLine()))
+                        ?: JSONObject().put("methods", JSONArray())
                     val chosen = r.optString("chosen").takeIf { it.isNotEmpty() }
                     // The redirect modes' answers (MicPath), remembered for this phone model like the in-call check's.
                     if (!audio.onlyTestLine()) MicPath.memoryOf(r.optJSONObject("redirect")).forEach { (mode, v) -> audio.rememberRedirect(mode, v, "self-test") }
-                    chosen?.let { app.prefs.edit().putString("inject", it).apply() }
+                    uplinkPreference.rememberSelfTest(chosen)
                     val rows = JSONArray().put(path)
                     r.optJSONArray("methods")?.let { a -> for (i in 0 until a.length()) rows.put(a.get(i)) }
                     // The tone reached the uplink without any local mute: does it with the phone's mic muted too? (Not where
                     // every mic mute this phone has also mutes the injected voice: VOICE_UPLINK may still show it there.)
-                    if (chosen != null && LocalMutes.canMute(CallAudio.silence, chosen)) muteRow(chosen, r.optBoolean("micByTelecom"))?.let { rows.put(it) }
+                    if (chosen != null && LocalMutes.canMute(CallAudio.silence, chosen, helper.codecMic)) muteRow(chosen, r.optBoolean("micByTelecom"))?.let { rows.put(it) }
                     r.put("methods", rows)
                     // A capture method heard the call: this firmware gives call audio after all.
                     val heard = (0 until rows.length()).any { i -> rows.optJSONObject(i)?.let { it.optString("name").startsWith("capture:") && it.optBoolean("ok") } == true }
@@ -1098,7 +1160,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
             (h.optJSONObject("mic")?.takeIf { it.has("mode") }?.let { m -> "${m.optString("mode")} ${m.optString("state")}" + (m.optString("verdict").takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "") +
                 (if (m.optString("state") != "on" && m.optString("state") != "waiting") (if (h.optJSONObject("uplink")?.optBoolean("micMuted") == true) ", then muted by the vendor key" else ", then open") else "") }
                 ?: h.optJSONObject("uplink")?.let { if (it.optBoolean("micMuted")) "muted" + (if (it.optBoolean("kept")) " (kept: vendor key trusted)" else "") else if (it.optBoolean("unmuted")) "unmuted by the check" else "not muted" } ?: "–")) +
-            CallAudioReport.injectSummary(h)
+            CallAudioReport.injectSummary(h) + CallAudioReport.echoSummary(h)
 
         // ---------------------------------------------------------- the phone's own microphone (issue #2)
 
@@ -1111,6 +1173,67 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         /** The mute is chosen (LocalMutes); kept for the old status field `micMute`. */
         val micSetting: Boolean get() = mic == MicPath.Setting.MUTE
         private val memoryKey get() = "uplink_mute:" + android.os.Build.MODEL
+        private val callFwdKey get() = CallForwardMemory.key(android.os.Build.MODEL)
+        /** What this phone model remembers of Samsung's call-forwarding mode. */
+        fun callFwdMemory(): CallForwardMemory.Value? = CallForwardMemory.Value.of(app.prefs.getString(callFwdKey, null))
+        /** Settings › "Samsung call forwarding": off by default, never used without it. */
+        val callFwdAllowed: Boolean get() = app.prefs.getBoolean(PREF_CALL_FWD, false)
+        /** Turns the mode on or off for bridged calls; either way what it did on this phone is forgotten, so it is tried anew. */
+        fun setCallFwdAllowed(on: Boolean) {
+            app.prefs.edit().putBoolean(PREF_CALL_FWD, on).remove(callFwdKey).apply()
+            LinkLog.add("call audio: Samsung call forwarding " + if (on) "allowed when no other way into the call opens" else "turned off")
+        }
+        /** Nothing of the mode is left on (the helper or the app checked it off). */
+        fun callFwdCleared() {
+            if (app.prefs.getBoolean(PREF_CALL_FWD_MAYBE_ON, false)) app.prefs.edit().putBoolean(PREF_CALL_FWD_MAYBE_ON, false).apply()
+            callFwdNotice = false
+        }
+        /** The current or last bridged call ran on the test line: what the mode did there is never remembered. */
+        @Volatile private var startedTest = false
+        /** The mode may be left on and neither the helper nor adb can switch it off: the main screen says so. */
+        @Volatile var callFwdNotice = false
+
+        /** The helper's `callFwd` report: into the link log, and what a real call showed into the memory. */
+        fun onHelperCallFwd(f: JSONObject) {
+            LinkLog.add(CallAudioReport.callFwdLine(f))
+            when (CallForwardMemory.maybeOn(f)) {
+                true -> app.prefs.edit().putBoolean(PREF_CALL_FWD_MAYBE_ON, true).apply()
+                false -> callFwdCleared()
+                null -> {}
+            }
+            if (f.optString("state") == "on") { callFwdNotice = false; return }
+            val v = CallForwardMemory.after(f, startedTest) ?: return
+            if (callFwdMemory() == v) return
+            app.prefs.edit().putString(callFwdKey, v.wire).apply()
+            LinkLog.add("call audio: remembered for this phone: call forwarding " + when (v) {
+                CallForwardMemory.Value.OK -> "carries calls, later calls start with it"
+                CallForwardMemory.Value.FAILED -> "failed, later calls try the usual ways first"
+            })
+        }
+
+        /**
+         * A call starts while no helper runs: on a phone that has used the mode, switch it off over adb, so a
+         * mode left on by a crashed helper cannot silence this call; without adb, tell the user on the main screen.
+         */
+        @Volatile private var callFwdRestoreAt = 0L
+        fun restoreCallFwdIfNeeded() {
+            // Telecom reports a starting call several times (ringing, dialing, connecting): one check per call is enough.
+            val now = SystemClock.elapsedRealtime()
+            if (now - callFwdRestoreAt < 30_000) return
+            callFwdRestoreAt = now
+            val adbReady = Adb.hasSecureSettings(app) && (app.prefs.getBoolean("adb_paired", false) || app.prefs.getBoolean(Adb.PREF_LEGACY, false))
+            // Only where the mode may still be on: the helper said it went on and never that it went off cleanly.
+            val maybeOn = app.prefs.getBoolean(PREF_CALL_FWD_MAYBE_ON, false)
+            when (CallForwardMemory.restoreAction(helper.connected, ownCall = true, usedHere = maybeOn, adbReady = adbReady)) {
+                CallForwardMemory.Restore.NONE -> {}
+                CallForwardMemory.Restore.NOTICE -> callFwdNotice = true
+                CallForwardMemory.Restore.ADB -> Thread({
+                    val err = helper.callFwdOffWithoutHelper()
+                    if (err == null) { callFwdCleared(); LinkLog.add("call audio: call forwarding checked off without the helper") }
+                    else { callFwdNotice = true; LinkLog.add("call audio: call forwarding could not be checked off without the helper: $err") }
+                }, "callfwd-restore").apply { isDaemon = true; start() }
+            }
+        }
         private val redirectKey get() = "mic_redirect:" + android.os.Build.MODEL
         /** What this phone model showed of each redirect mode (in-call guard or self-test). */
         fun redirectMemory(): Map<MicPath.Redirect, MicPath.Verdict> =
@@ -1203,14 +1326,14 @@ class Hub(private val app: TetherApp) : ConnectionListener {
             val capture = info?.optString("capture")?.takeIf { it.isNotEmpty() && it != "null" }
             return JSONObject().put("name", "call-audio").put("ok", running && inject != null).put("note",
                 if (!running || info == null) "this call's audio was not bridged" else
-                    "inject=${inject ?: "NONE"} capture=${capture ?: "NONE"}; ${CallAudioReport.micLine(helper.lastUplink, micSetting, memory(), helper.lastMic, LocalMutes.canMute(CallAudio.silence, inject))}; " +
+                    "inject=${inject ?: "NONE"} capture=${capture ?: "NONE"}; ${CallAudioReport.micLine(helper.lastUplink, micSetting, memory(), helper.lastMic, LocalMutes.canMute(CallAudio.silence, inject, helper.codecMic))}; " +
                         "the tests below run with the phone's mic unmuted and the call in its own mode, except the mic rows")
         }
 
         /** The helper's start INFO for a call: one link-log line saying whether the uplink injection opened. */
         fun onHelperInfo(o: JSONObject) {
             infoAt = SystemClock.elapsedRealtime()
-            if (running) LinkLog.add(CallAudioReport.pathLine(o, micSetting, memory(), LocalMutes.canMute(CallAudio.silence, o.optString("inject"))))
+            if (running) LinkLog.add(CallAudioReport.pathLine(o, micSetting, memory(), LocalMutes.canMute(CallAudio.silence, o.optString("inject"), helper.codecMic)))
             if (running) { injectOpen = UplinkNotice.injectOpen(o); tellUplink() }
         }
 
@@ -1312,10 +1435,12 @@ class Hub(private val app: TetherApp) : ConnectionListener {
             sentActive = CallRegistry.hasActiveCall()
             // The test line is VoIP with no far end: its results say nothing about real calls, so they are not remembered.
             val test = onlyTestLine()
+            startedTest = test
             helper.start(rate, "auto", inject, app.prefs.getInt("inject_ms", 40), test, mic = mic.wire,
                 micMute = LocalMutes.wantMicMute(micSetting, mem), micCheck = LocalMutes.wantCheck(mem),
                 redirect = if (test) JSONObject() else MicPath.memoryJson(redirectMemory()),
-                muteMemory = if (test) null else mem?.wire, active = sentActive)
+                muteMemory = if (test) null else mem?.wire, active = sentActive,
+                callFwd = if (test) null else CallForwardMemory.startField(callFwdAllowed, callFwdMemory()))
         }
 
         /** Tells the helper when the bridged call becomes active (dialing → connected, hold → unhold) or stops being so. */
@@ -1435,6 +1560,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
             else if (running) { checkMethods(); muteLocalMic(true); quietLocalEarpiece(true) }
             if (running) updateActive()
             if (changed) broadcastCalls()
+            CallRegistry.keepBridgedOffBluetooth(!callOnPhone())
             // Keep the helper alive between calls too, so answering never waits for a launch.
             if (!helper.connected && app.prefs.getBoolean("adb_paired", false)) helper.kick()
             // A call without call audio because the helper cannot start (no Wi-Fi): the phone and the clients say so.
@@ -1497,7 +1623,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
                 }
             }
             quietLocalEarpiece(true) // before the helper starts, so the saved level is the user's
-            startHelper(k.rate, app.prefs.getString("inject", "auto") ?: "auto")
+            startHelper(k.rate, uplinkPreference.preferred.wire)
             c.sendUrgent(startMessage(k))
             muteLocalMic(true)
             LinkService.running?.peripheral?.tune(c.transport.address, high = true)
@@ -1591,8 +1717,9 @@ class Hub(private val app: TetherApp) : ConnectionListener {
 
         /**
          * Android's mic mute (Telecom) for a bridged call, only where the helper's plan says so: the user turned the
-         * phone's mic mute on, the vendor has no key of its own, and the uplink check has not undone it. On several HALs
-         * this mute also silences the injected uplink (issue #2), so it is never on by default. The iPhone's mute button
+         * phone's mic mute on, the vendor has no key of its own, and the uplink check has not undone it; by default only on
+         * Samsung's Qualcomm phones while the voice goes in as in-call music (LocalMutes.autoTelecom). On several HALs
+         * this mute also silences the injected uplink (issue #2), so it is not on by default elsewhere. The iPhone's mute button
          * is separate (it silences the injected uplink).
          */
         private fun muteLocalMic(on: Boolean) {
