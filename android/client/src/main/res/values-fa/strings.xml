@@ -410,4 +410,11 @@
     <!-- Link › Messages › SIM for texts (#97) -->
     <string name="text_sim">سیم‌کارت پیامک‌ها</string>
     <string name="text_sim_help">پیام جدید با این سیم‌کارت شروع می‌شود. هر گفتگو با همان سیم‌کارتی شروع می‌شود که طرف مقابل آخرین بار به آن پیام داده است؛ یعنی پاسخ با همان سیم‌کارتی می‌رود که پیام با آن رسیده، یا با سیم‌کارتی که خودتان در همان گفتگو انتخاب کرده‌اید. «پیش‌فرض گوشی» یعنی سیم‌کارت پیش‌فرض پیامک در گوشی اندروید.</string>
+    <!-- Search in a chat -->
+    <string name="search_in_chat">جستجو در این گفتگو</string>
+    <string name="search_close">بستن جستجو</string>
+    <string name="search_older">نتیجهٔ قدیمی‌تر</string>
+    <string name="search_newer">نتیجهٔ جدیدتر</string>
+    <string name="search_none">نتیجه‌ای نیست</string>
+    <string name="search_count">%1$d از %2$d</string>
 </resources>

@@ -160,7 +160,7 @@ class MainScreenTest {
     @Test fun searchFiltersConversations() {
         tab(R.string.tab_messages)
         Screens.all(Screens.root(a)).filterIsInstance<EditText>().first { it.isShown }.setText("Bob")
-        Screens.idle()
+        Screens.later(200)   // searched once typing pauses
         val rows = rowTexts(list(a)).flatten()
         assertTrue("$rows", rows.contains("Bob Test") && !rows.contains("Ada Test"))
     }

@@ -16,6 +16,14 @@
   you twice), and its voice link took a second or more to start. The SIM phone now moves such a call to its earpiece
   (muted as before) while the main phone has the call, and back to the Bluetooth device when the call comes back to
   the SIM phone. Only the call's audio route changes; Tether's link between the phones is not touched.
+- **Android client: searching the chats in Messages is fast again.** Every letter typed folded the text of every
+  message on the phone for search and sorted every chat into its category again, so the search slowed down with the
+  number of texts. That work is now done once while the texts stay the same, and the list redraws when typing pauses
+  (150 ms) instead of on every letter.
+- **Android client: search inside a chat.** The magnifier in a conversation's header opens a search field: the newest
+  text that holds what you type is shown and lit, the words are marked in every text that has them, "2 of 5" counts
+  them, and the up and down arrows (or the keyboard's search key) go to older and newer ones. Back or ← closes it.
+  Case, accents and Arabic / Persian letter forms do not matter, as in the other searches.
 
 ## 1.5.1 — 2026-12-03
 

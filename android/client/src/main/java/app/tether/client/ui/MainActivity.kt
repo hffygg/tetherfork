@@ -48,6 +48,7 @@ import app.tether.client.model.ContactsLayout
 import app.tether.client.model.Conversation
 import app.tether.client.model.RecentsLayout
 import app.tether.client.model.incoming
+import app.tether.client.model.ChatIndex
 import app.tether.client.model.Search
 import app.tether.client.model.UssdCodes
 import app.tether.client.model.dialable
@@ -224,6 +225,8 @@ class MainActivity : Activity() {
         "holding" -> R.string.call_on_hold; else -> R.string.call_active
     })
 
+    private val searchRender = Runnable { if (!isFinishing) render() }
+
     /** A search field above a list; the list survives redraws (its scroll position too). */
     private fun listScreen(hint: String?, extra: View? = null, rows: Rows<*>, onLong: ((Int) -> Unit)? = null, below: View? = null,
                            onClick: ((Int) -> Unit)? = null) {
@@ -237,7 +240,12 @@ class MainActivity : Activity() {
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                         override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                        override fun afterTextChanged(e: Editable?) { query = e?.toString() ?: ""; render() }
+                        // Redrawn once typing pauses (150 ms), not on every letter; cleared at once.
+                        override fun afterTextChanged(e: Editable?) {
+                            query = e?.toString() ?: ""
+                            content.removeCallbacks(searchRender)
+                            if (query.isEmpty()) render() else content.postDelayed(searchRender, 150)
+                        }
                     })
                 }.weight())
                 extra?.let { top.addView(it) }
@@ -912,9 +920,8 @@ class MainActivity : Activity() {
         val s = app.state
         val sort = app.chatSort
         val all = s.conversations
-        val byThread = s.sms.groupBy { it.thread }
-        val cats = all.associate { c -> c.thread to sort.categories(c.thread, c.address, s.name(c.address) != null) {
-            byThread[c.thread].orEmpty().filter { it.incoming }.sortedByDescending { it.date }.map { it.body } } }
+        val index = chatIndex.of(s.sms)
+        val cats = all.associate { c -> c.thread to index.categories(sort, c.thread, c.address, s.name(c.address) != null) }
         // A chip deleted or hidden meanwhile: back to All.
         if (chatFilter != CHIP_ALL && (chatFilter !in sort.chips() || sort.hidden.any { "c:${it.name}" == chatFilter })) chatFilter = CHIP_ALL
         fun inChip(c: Conversation, key: String): Boolean = when {
@@ -922,8 +929,9 @@ class MainActivity : Activity() {
             key.startsWith("c:") -> cats[c.thread].orEmpty().any { it.name == key.substring(2) }
             else -> sort.folders.firstOrNull { "f:${it.id}" == key }?.has(c.thread, s.name(c.address) != null, c.unread) == true
         }
+        val q = Search.fold(query.trim())
         val convs = all.filter { c -> inChip(c, chatFilter) && (Search.matches(query, listOfNotNull(s.name(c.address)), listOf(c.address)) ||
-            (query.length > 1 && byThread[c.thread].orEmpty().any { Search.fold(it.body).contains(Search.fold(query)) })) }
+            (q.length > 1 && index.textHas(c.thread, q))) }
         // The chips under the search field (built with the list, refilled on every change: counts, folders).
         val fresh = !(list != null && listTab == tab)
         if (fresh) chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(8)) }
@@ -988,6 +996,8 @@ class MainActivity : Activity() {
 
     /** The Messages chip shown: [CHIP_ALL], "c:<category>" or "f:<folder id>". */
     private var chatFilter = CHIP_ALL
+    /** The texts folded for search and the chats' categories, kept while the texts do not change (ChatIndex). */
+    private val chatIndex = ChatIndex()
     private var chipRow: LinearLayout? = null
     private var scheduledButton: View? = null
     private var readAllButton: View? = null
@@ -1044,9 +1054,8 @@ class MainActivity : Activity() {
         val s = app.state
         val sort = app.chatSort
         val threads = picked.map { it.thread }
-        val byThread = s.sms.groupBy { it.thread }
-        val now = picked.associate { c -> c.thread to sort.categories(c.thread, c.address, s.name(c.address) != null) {
-            byThread[c.thread].orEmpty().filter { it.incoming }.sortedByDescending { it.date }.map { it.body } } }
+        val index = chatIndex.of(s.sms)
+        val now = picked.associate { c -> c.thread to index.categories(sort, c.thread, c.address, s.name(c.address) != null) }
         // In the user's chip order, hidden categories included (a chat can still be in one).
         val keys = sort.chips()
         val names = keys.map { k -> if (k.startsWith("c:")) getString(categoryName(ChatCategory.valueOf(k.substring(2))))

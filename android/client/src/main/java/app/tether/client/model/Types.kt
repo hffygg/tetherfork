@@ -130,8 +130,10 @@ fun unreadSays(ids: Set<Long>, all: Boolean, id: Long): Boolean? {
 object Search {
     private val variants = listOf("ي" to "ی", "ى" to "ی", "ك" to "ک", "ة" to "ه", "أ" to "ا", "إ" to "ا", "آ" to "ا", "\u200C" to "", "\u200F" to "")
 
+    private val marks = Regex("\\p{Mn}+")
+
     fun fold(s: String): String {
-        var t = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+        var t = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(marks, "")
         t = Normalizer.normalize(t, Normalizer.Form.NFKC)
         for ((a, b) in variants) t = t.replace(a, b)
         return t

@@ -407,4 +407,11 @@
     <!-- Link › Messages › SIM for texts (#97) -->
     <string name="text_sim">Mesajlar için SIM</string>
     <string name="text_sim_help">Yeni mesaj bu SIM ile başlar. Bir sohbet, karşı tarafın en son yazdığı SIM ile başlar; yani yanıt, mesajın geldiği SIM\'den ya da o sohbette sizin seçtiğiniz SIM\'den gider. Telefonun varsayılanı: Android telefonun mesajlar için varsayılan SIM\'i.</string>
+    <!-- Search in a chat -->
+    <string name="search_in_chat">Bu sohbette ara</string>
+    <string name="search_close">Aramayı kapat</string>
+    <string name="search_older">Daha eski sonuç</string>
+    <string name="search_newer">Daha yeni sonuç</string>
+    <string name="search_none">Sonuç yok</string>
+    <string name="search_count">%1$d / %2$d</string>
 </resources>

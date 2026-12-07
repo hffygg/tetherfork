@@ -88,15 +88,34 @@ class ThreadScreenTest {
         assertTrue("opening marks it read", app.state.conversations.first { it.thread == ADA_THREAD }.unread == 0)
     }
 
+    @Test fun searchInTheChatFindsAndMarksTexts() {
+        Screens.tap(byDesc(a, s(R.string.search_in_chat)))
+        Screens.idle()
+        val field = Screens.all(Screens.root(a)).filterIsInstance<EditText>().first { it.isShown }
+        assertEquals(s(R.string.search_in_chat), field.hint.toString())
+        field.setText("reply")
+        Screens.later(200)
+        assertTrue(texts(a).toString(), has(a, s(R.string.search_count, 1, 1)))
+        val b = bubble("My reply")
+        assertTrue("what was typed is marked", (b.text as Spanned).getSpans(0, b.text.length, android.text.style.BackgroundColorSpan::class.java).isNotEmpty())
+        field.setText("nothing like this")
+        Screens.later(200)
+        assertTrue(has(a, s(R.string.search_none)))
+        // Closing gives the header back, with the typing field for texts.
+        Screens.tap(byDesc(a, s(R.string.search_close)))
+        Screens.idle()
+        assertEquals(s(R.string.text_message), Screens.all(Screens.root(a)).filterIsInstance<EditText>().first { it.isShown }.hint.toString())
+    }
+
     @Test fun sendIsEnabledOnlyWithText() {
         val send = byDesc(a, s(R.string.send))
         assertFalse(send.isEnabled)
-        Screens.all(Screens.root(a)).filterIsInstance<EditText>().single().setText("Test text")
+        Screens.all(Screens.root(a)).filterIsInstance<EditText>().first { it.isShown }.setText("Test text")
         assertTrue(send.isEnabled)
     }
 
     @Test fun sendingWhileNotLinkedKeepsTheTextAndSaysWhy() {
-        Screens.all(Screens.root(a)).filterIsInstance<EditText>().single().setText("Test text")
+        Screens.all(Screens.root(a)).filterIsInstance<EditText>().first { it.isShown }.setText("Test text")
         tap(byDesc(a, s(R.string.send)))
         // Not linked to the Android phone: queued as "Sending" or refused with a note, never lost silently.
         val all = rows(list(a)).flatMap { Screens.all(it) }.filterIsInstance<TextView>().map { Screens.plain(it.text) }
@@ -180,7 +199,7 @@ class ThreadScreenTest {
     }
 
     @Test fun aDraftSurvivesLeaving() {
-        Screens.all(Screens.root(a)).filterIsInstance<EditText>().single().setText("Half a thought")
+        Screens.all(Screens.root(a)).filterIsInstance<EditText>().first { it.isShown }.setText("Half a thought")
         c.pause()
         assertEquals("Half a thought", app.state.draft(ADA))
     }
