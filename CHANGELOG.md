@@ -24,6 +24,12 @@
   text that holds what you type is shown and lit, the words are marked in every text that has them, "2 of 5" counts
   them, and the up and down arrows (or the keyboard's search key) go to older and newer ones. Back or ← closes it.
   Case, accents and Arabic / Persian letter forms do not matter, as in the other searches.
+- **More in problem reports about how a call sounds.** The SIM phone's report now says which voice codec the mobile
+  network used for the call (AMR-WB, EVS-WB, EVS-SWB…) and the network's own quality rating, read from Android's
+  telephony registry (only those fields, never the line around them). The main phone's call log now says how Android
+  handles the call's sound there: the audio mode, which microphone and speaker it uses, whether echo cancelling, noise
+  suppression and gain control are on, every route change (earpiece, loudspeaker, Bluetooth) with its time into the
+  call, and how long after the start the first audio, the other side's first sound and your first words came.
 
 ## 1.5.1 — 2026-12-03
 

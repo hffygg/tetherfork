@@ -74,6 +74,14 @@ class DiagStore(private val file: File?, private val max: Int = 3) {
             }
             fun devs(k: String) = d.optJSONArray(k)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }
                 .joinToString(", ") { it.optString("type") + "#" + it.optInt("id") + (it.optString("name").takeIf { n -> n.isNotEmpty() }?.let { n -> " ($n)" } ?: "") } } ?: "–"
+            d.optJSONObject("network")?.let { n ->
+                out += if (n.has("error")) "mobile network's voice codec: ? (${n.optString("error")})" else {
+                    val codecs = n.optJSONArray("codecs")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                    val levels = n.optJSONArray("levels")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                    "mobile network's voice codec: ${codecs.joinToString(", ").ifEmpty { "not reported" }}" +
+                        (levels.takeIf { it.isNotEmpty() }?.let { " · network call quality: ${it.joinToString("; ")}" } ?: "")
+                }
+            }
             out += "input devices: ${devs("inputs")}"
             out += "output devices: ${devs("outputs")}"
             d.optJSONObject("helper")?.let { h ->

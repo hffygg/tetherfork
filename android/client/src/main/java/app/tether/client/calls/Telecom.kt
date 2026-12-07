@@ -423,7 +423,9 @@ class TelecomBridge(private val app: ClientApp) : CallSink {
 
     fun audioStateChanged(s: CallAudioState) {
         val wasMuted = audioState?.isMuted
+        val wasRoute = audioState?.route
         audioState = s
+        if (wasRoute != s.route) runCatching { app.audio.noteRoute(s.route) }
         // Mute from a headset or the car: the uplink goes silent here and the Android phone is told.
         if (wasMuted != null && wasMuted != s.isMuted) setMuted(s.isMuted)
         app.changed()

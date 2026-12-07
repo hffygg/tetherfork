@@ -32,7 +32,20 @@ import kotlin.math.sqrt
  */
 class CallAudio(private val send: (AudioFrame) -> Boolean, private val log: (String) -> Unit,
                 private val hasMicPermission: () -> Boolean = { true }, private val onMic: () -> Unit = {},
-                requireMicForeground: Boolean) : AudioPort {
+                requireMicForeground: Boolean, private val audioMode: () -> Int? = { null }) : AudioPort {
+    /** When the call audio started (elapsed ms), and which of its first moments were logged (AudioPathNotes). */
+    @Volatile private var startedAt = 0L
+    @Volatile private var firstFrameLogged = false
+    @Volatile private var firstFarVoiceLogged = false
+    @Volatile private var firstMicVoiceLogged = false
+    private fun sinceStart() = android.os.SystemClock.elapsedRealtime() - startedAt
+
+    /** Telecom moved the call's sound (earpiece, loudspeaker, Bluetooth…): in the journal with the time into the call. */
+    fun noteRoute(route: Int) {
+        if (running) log("call route: ${AudioPathNotes.route(route)} (${sinceStart()} ms after the call audio started)")
+        else log("call route: ${AudioPathNotes.route(route)}")
+    }
+
     private val gate = UplinkGate { log(it) }
     /** The recorder could not be created or did not initialise (cleared when the call audio stops). */
     @Volatile var recorderFailed = false; private set
@@ -199,6 +212,7 @@ class CallAudio(private val send: (AudioFrame) -> Boolean, private val log: (Str
         if (lastArrival != 0L && now > lastArrival) { val g = (now - lastArrival) / 1e6; jitterSum += abs(g - 20); worstGap = maxOf(worstGap, g) }
         lastArrival = now
         frames++
+        if (!firstFrameLogged) { firstFrameLogged = true; log("first audio from the Android phone ${sinceStart()} ms after the call audio started") }
         val buffer = playout
         val sameRate = k.rate == playRate
         // Frames the Android phone dropped for lateness: the decoder's concealment takes their place (up to two, as the
@@ -207,7 +221,10 @@ class CallAudio(private val send: (AudioFrame) -> Boolean, private val log: (Str
         var filled = 0
         if (missing in 1..2) repeat(missing) { k.conceal()?.let { plc -> if (sameRate) buffer.push(plc, at = now, concealed = true); filled++ } }
         val pcm = k.decode(f.payload) ?: return
-        if (SpeechLevel.isSpeech(pcm)) speechFrames++
+        if (SpeechLevel.isSpeech(pcm)) {
+            speechFrames++
+            if (!firstFarVoiceLogged) { firstFarVoiceLogged = true; log("first sound of the other side ${sinceStart()} ms after the call audio started") }
+        }
         if (ringback) {
             // Network ringback, an announcement or the answer is audible: no local tone for this call any more (also
             // before the far end rings: the network then plays its own).
@@ -222,6 +239,8 @@ class CallAudio(private val send: (AudioFrame) -> Boolean, private val log: (Str
     private fun startLocked() {
         val rate = codec?.rate ?: 16000
         playRate = rate
+        startedAt = android.os.SystemClock.elapsedRealtime()
+        firstFrameLogged = false; firstFarVoiceLogged = false; firstMicVoiceLogged = false
         val buffer = PlayoutBuffer(rate)
         // A frame not there in time: the decoder conceals it (Opus continues the voice), not a repeat of the last 10 ms.
         buffer.concealer = { synchronized(lock) { codec?.takeIf { it.rate == rate }?.conceal() } }
@@ -244,6 +263,12 @@ class CallAudio(private val send: (AudioFrame) -> Boolean, private val log: (Str
                     .build()
             } catch (t: Throwable) { log("player not created: $t"); return@Thread }
             track.play()
+            log("speaker path: plays on ${AudioPathNotes.device(track.routedDevice?.type)}")
+            runCatching {
+                track.addOnRoutingChangedListener(android.media.AudioRouting.OnRoutingChangedListener { r ->
+                    log("speaker path: now ${AudioPathNotes.device(r.routedDevice?.type)} (${sinceStart()} ms after the call audio started)")
+                }, null)
+            }
             val f = FloatArray(tenMs); val out = ShortArray(tenMs)
             var phase = 0.0; var clock = 0
             var toneGen: CallEndToneGenerator? = null
@@ -298,15 +323,26 @@ class CallAudio(private val send: (AudioFrame) -> Boolean, private val log: (Str
                     AudioFormat.ENCODING_PCM_16BIT, maxOf(min, frame * 2 * 4))
                 recorder = rec
                 check(rec.state == AudioRecord.STATE_INITIALIZED) { "recorder was not initialized" }
-                runCatching { AcousticEchoCanceler.create(rec.audioSessionId) }.getOrNull()?.let(effects::add)
-                runCatching { NoiseSuppressor.create(rec.audioSessionId) }.getOrNull()?.let(effects::add)
-                runCatching { AutomaticGainControl.create(rec.audioSessionId) }.getOrNull()?.let(effects::add)
+                val aec = runCatching { AcousticEchoCanceler.create(rec.audioSessionId) }.getOrNull()?.also(effects::add)
+                val ns = runCatching { NoiseSuppressor.create(rec.audioSessionId) }.getOrNull()?.also(effects::add)
+                val agc = runCatching { AutomaticGainControl.create(rec.audioSessionId) }.getOrNull()?.also(effects::add)
                 effects.forEach { runCatching { it.enabled = true } }
+                fun state(available: () -> Boolean, e: android.media.audiofx.AudioEffect?) = AudioPathNotes.effect(
+                    runCatching { available() }.getOrDefault(false), e != null, e?.let { runCatching { it.enabled }.getOrNull() })
+                val aecState = state({ AcousticEchoCanceler.isAvailable() }, aec)
+                val nsState = state({ NoiseSuppressor.isAvailable() }, ns)
+                val agcState = state({ AutomaticGainControl.isAvailable() }, agc)
                 if (!recorderCurrent(buffer, epoch) || endTone != null || !hasMicPermission()) return@Thread
                 rec.startRecording()
                 check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "recorder did not start" }
                 recording = true
                 log("microphone recording started @ $rate Hz")
+                log(AudioPathNotes.micLine(rate, runCatching { audioMode() }.getOrNull(), rec.routedDevice?.type, aecState, nsState, agcState))
+                runCatching {
+                    rec.addOnRoutingChangedListener(android.media.AudioRouting.OnRoutingChangedListener { r ->
+                        log("microphone path: now ${AudioPathNotes.device(r.routedDevice?.type)} (${sinceStart()} ms after the call audio started)")
+                    }, null)
+                }
 
                 val pcm = ShortArray(frame)
                 val detector = SilenceDetector(rate)
@@ -336,6 +372,9 @@ class CallAudio(private val send: (AudioFrame) -> Boolean, private val log: (Str
                         }
                         SilenceDetector.Event.SOUND -> { captureSilent = false; log("microphone: sound again"); onMic() }
                         null -> Unit
+                    }
+                    if (!firstMicVoiceLogged && !muted && SpeechLevel.isSpeech(pcm)) {
+                        firstMicVoiceLogged = true; log("first voice from this microphone ${sinceStart()} ms after the call audio started")
                     }
                     val input = if (muted) silence else pcm
                     // `seq` keeps counting across restarts (rate changes): the Android phone drops frames whose number goes back.

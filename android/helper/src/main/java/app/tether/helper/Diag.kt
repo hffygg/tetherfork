@@ -53,6 +53,8 @@ object Diag {
         put("props", runCatching { DiagFilter.props(run("getprop")) }.getOrElse { JSONObject().put("error", CallAudio.describe(it)) })
         put("dumpsysAudio", JSONArray(runCatching { DiagFilter.audio(run("dumpsys audio").lines()) }.getOrElse { listOf("error: ${CallAudio.describe(it)}") }))
         put("dumpsysPolicy", JSONArray(runCatching { DiagFilter.policy(run("dumpsys media.audio_policy").lines()) }.getOrElse { listOf("error: ${CallAudio.describe(it)}") }))
+        // The mobile network's voice codec of the call (AMR-WB, EVS…): how much of the voice the network itself carries.
+        put("network", runCatching { DiagFilter.callQuality(run("dumpsys telephony.registry")) }.getOrElse { JSONObject().put("error", CallAudio.describe(it)) })
         put("helperLog", JSONArray(LogRing.tail(200)))
         // What the audio HAL and policy said about the call's paths (issue #14: a route that plays nowhere shows only there).
         put("audioHal", JSONArray(runCatching { DiagFilter.halLines(run("logcat -d -v threadtime -t 6000").lines()) }.getOrElse { listOf("error: ${CallAudio.describe(it)}") }))
@@ -160,6 +162,40 @@ object DiagFilter {
      * `l_voice_*`, MediaTek `Set_SpeechCall_*`, mic and device mutes), Telephony Tx routing. Tether's own lines are left
      * out (they are in the app log), device names removed as in [clean].
      */
+    /**
+     * From `dumpsys telephony.registry`: the voice codec and quality levels of the call(s) the network reported
+     * (CallQuality, Android 10+). Only those fields are taken from the text, never whole lines (they sit next to the
+     * call's number). `{codecs: ["EVS-WB"], levels: […]}`; empty lists when nothing was reported.
+     */
+    fun callQuality(dump: String): JSONObject {
+        val codecs = LinkedHashSet<String>()
+        val levels = LinkedHashSet<String>()
+        for (m in CALL_QUALITY.findAll(dump)) {
+            val body = m.groupValues[1]
+            CODEC_TYPE.find(body)?.groupValues?.get(1)?.toIntOrNull()?.let { if (it != 0) codecs += codecName(it) }
+            val down = DOWN_LEVEL.find(body)?.groupValues?.get(1); val up = UP_LEVEL.find(body)?.groupValues?.get(1)
+            if (down != null || up != null) levels += "down ${levelName(down)}, up ${levelName(up)}"
+        }
+        return JSONObject().put("codecs", JSONArray(codecs.toList())).put("levels", JSONArray(levels.toList()))
+    }
+
+    private val CALL_QUALITY = Regex("CallQuality: ?\\{([^}]{0,1500})\\}")
+    private val CODEC_TYPE = Regex("codecType=(\\d+)")
+    private val DOWN_LEVEL = Regex("downlinkCallQualityLevel=(\\d+)")
+    private val UP_LEVEL = Regex("uplinkCallQualityLevel=(\\d+)")
+
+    /** ImsStreamMediaProfile.AUDIO_QUALITY_*: the codec names (what each carries: NB 4 kHz, WB 8, SWB 16, FB 20). */
+    fun codecName(t: Int): String = when (t) {
+        1 -> "AMR (narrowband)"; 2 -> "AMR-WB (wideband)"; 3 -> "QCELP13K"; 4 -> "EVRC"; 5 -> "EVRC-B"; 6 -> "EVRC-WB"
+        7 -> "EVRC-NW"; 8 -> "GSM-EFR"; 9 -> "GSM-FR"; 10 -> "GSM-HR"; 11 -> "G.711 µ-law"; 12 -> "G.723"; 13 -> "G.711 A-law"
+        14 -> "G.722"; 15 -> "G.711 AB"; 16 -> "G.729"; 17 -> "EVS-NB (narrowband)"; 18 -> "EVS-WB (wideband)"
+        19 -> "EVS-SWB (super-wideband)"; 20 -> "EVS-FB (fullband)"; else -> "codec $t"
+    }
+
+    private fun levelName(l: String?): String = when (l) {
+        "0" -> "excellent"; "1" -> "good"; "2" -> "fair"; "3" -> "poor"; "4" -> "bad"; "5" -> "not available"; null -> "?"; else -> "level $l"
+    }
+
     fun halLines(lines: List<String>, max: Int = 150): List<String> =
         lines.filter { HAL_LINE.containsMatchIn(it) && !OWN_LINE.containsMatchIn(it) }.map { clean(it) }.takeLast(max)
 

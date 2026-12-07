@@ -149,4 +149,18 @@ class DiagFilterTest {
         assertEquals(400, t.size)
         assertTrue(t.last().endsWith("line 449"))
     }
+
+    @Test fun theNetworksVoiceCodecWithoutTheRestOfTheLine() {
+        val dump = """
+            mCallState=2 mCallIncomingNumber=+10000000001
+            mCallQuality=CallQuality: {downlinkCallQualityLevel=1 uplinkCallQualityLevel=0 callDuration=4000 codecType=18 rtpInactivityDetected=false}
+            mCallQuality=CallQuality: {downlinkCallQualityLevel=5 uplinkCallQualityLevel=5 callDuration=0 codecType=0}
+        """.trimIndent()
+        val q = DiagFilter.callQuality(dump)
+        assertEquals("[\"EVS-WB (wideband)\"]", q.getJSONArray("codecs").toString())
+        assertEquals("down good, up excellent", q.getJSONArray("levels").getString(0))
+        assertFalse("never the number next to it", q.toString().contains("10000000001"))
+        assertEquals(0, DiagFilter.callQuality("nothing here").getJSONArray("codecs").length())
+        assertEquals("EVS-SWB (super-wideband)", DiagFilter.codecName(19))
+    }
 }
