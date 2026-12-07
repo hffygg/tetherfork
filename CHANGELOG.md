@@ -2,7 +2,20 @@
 
 ## Unreleased
 
-@@UNRELEASED@@
+- **The original project's call system (1.3.4 – 1.3.6) is taken as it is** (see "Original project 1.3.4 – 1.3.6"
+  below): its microphone and earpiece handling, the **Muted** setting, call sounds from the start of an outgoing call,
+  the SIM for a call (the one last used with that number) and one silent call no longer stopping call audio for good.
+  This fork's own versions of those are dropped. Kept on top of it: the SIM phone's call screen with **Take the call
+  here**, the screen turning on only for a ringing call, Home during a call, the quiet call notification and Samsung's
+  call chip, the helper's start reasons and re-pairing, client calls in Android's Phone app, moving a call between
+  phones, the decoder's concealment of gaps in the far end's voice, and asking for full-screen notifications only
+  where Tether's own call screen is used. The remote screen, USSD as in 1.5.0 and scheduled texts are unchanged.
+- **A call whose audio is on the main phone stays off the SIM phone's Bluetooth devices.** With a Bluetooth speaker,
+  car or headset connected to the SIM phone, Android put every call on it, a bridged one too: the device played the
+  other person and its own microphone went into the call next to your voice from the main phone (the far end heard
+  you twice), and its voice link took a second or more to start. The SIM phone now moves such a call to its earpiece
+  (muted as before) while the main phone has the call, and back to the Bluetooth device when the call comes back to
+  the SIM phone. Only the call's audio route changes; Tether's link between the phones is not touched.
 
 ## 1.5.1 — 2026-12-03
 

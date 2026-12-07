@@ -248,6 +248,36 @@ object CallRegistry {
     /** Earpiece / wired headset, speaker or Bluetooth ([CallScreen.routes]). */
     fun route(r: Int) = service?.setAudioRoute(r) != null
 
+    /** This phone took the current calls off Bluetooth for the client ([BridgedRoute]); cleared when no call is left. */
+    @Volatile private var tookOffBluetooth = false
+
+    /**
+     * Keeps a bridged call off Bluetooth and puts it back there once the call's audio is on this phone again
+     * ([BridgedRoute]). [bridged]: the call's audio is on the client. Called when the audio's owner changes and when
+     * Telecom's route changes; does nothing without calls or a bound service.
+     */
+    fun keepBridgedOffBluetooth(bridged: Boolean) {
+        main.post {
+            runCatching {
+                if (active().isEmpty()) { tookOffBluetooth = false; return@post }
+                val s = service ?: return@post
+                val a = s.callAudioState ?: return@post
+                when (BridgedRoute.decide(bridged, a.route, a.supportedRouteMask, tookOffBluetooth)) {
+                    BridgedRoute.Step.OffBluetooth -> {
+                        s.setAudioRoute(CallAudioState.ROUTE_WIRED_OR_EARPIECE); tookOffBluetooth = true
+                        Log.i(TAG, "bridged call: taken off Bluetooth (its audio is on the client)")
+                        LinkLog.add("call audio: the call was on a Bluetooth device of this phone: moved to the earpiece while the client has the call")
+                    }
+                    BridgedRoute.Step.BackToBluetooth -> {
+                        s.setAudioRoute(CallAudioState.ROUTE_BLUETOOTH); tookOffBluetooth = false
+                        Log.i(TAG, "call back on this phone: put back on Bluetooth")
+                    }
+                    BridgedRoute.Step.Nothing -> {}
+                }
+            }.onFailure { Log.w(TAG, "bridged route: ${it.javaClass.simpleName}") }
+        }
+    }
+
     /** Telecom waits for the phone app to pick the SIM for this outgoing call (dual SIM set to "ask every time"). */
     fun needsAccount(cid: String): Boolean = table[cid]?.stateCompat() == Call.STATE_SELECT_PHONE_ACCOUNT
 
@@ -356,6 +386,12 @@ class TetherInCallService : InCallService() {
         if (CallRegistry.list().isEmpty()) CallRegistry.callScreenSeen = false
         // The notification follows the call that is left: a declined waiting call left its Answer / Decline behind.
         showCallUi()
+    }
+
+    /** A bridged call that Telecom puts on a Bluetooth device of this phone goes back to the earpiece ([BridgedRoute]). */
+    override fun onCallAudioStateChanged(audioState: CallAudioState?) {
+        super.onCallAudioStateChanged(audioState)
+        runCatching { CallRegistry.keepBridgedOffBluetooth(!(application as TetherApp).hub.callOnPhone()) }
     }
 
     /** Telecom's "show the call screen" (another app's in-call button, TelecomManager.showInCallScreen). */
