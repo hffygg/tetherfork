@@ -156,7 +156,7 @@
     <string name="ringer_dnd_note">Titreş ve Sessiz için Android telefonda Tether\'e Rahatsız Etmeyin erişimi gerekir.</string>
     <string name="ringer_error_unknown_mode">Android telefon bu zil modunu tanımıyor.</string>
     <string name="ringer_error_not_changed">Android zil sesini değiştirmedi. Rahatsız Etmeyin erişimi gerekebilir.</string>
-    <string name="ringer_error_dnd">Bu zil modu Rahatsız Etmeyin erişimi ister. Android telefonun ayarlarında Tether\'e izin verin.</string>
+    <string name="ringer_error_dnd">Bu zil modu Rahatsız Etmeyin erişimi ister. Android telefondaki bir bildirim ayarı açar: orada Tether\'e izin verin ve tekrar deneyin.</string>
     <string name="you">Siz</string>
     <string name="mic_denied">Mikrofon izni kapalı: karşı taraf sizi duyamıyor. Ayarlar › Uygulamalar › İzinler › Mikrofon\'dan izin verin.</string>
     <string name="mic_unavailable">Bu telefonun mikrofonu açılamadı: karşı taraf sizi duyamıyor.</string>

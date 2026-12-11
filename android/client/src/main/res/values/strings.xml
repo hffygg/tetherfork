@@ -157,7 +157,7 @@
     <string name="ringer_dnd_note">Vibrate and Silent need Do Not Disturb access for Tether on the Android phone.</string>
     <string name="ringer_error_unknown_mode">The Android phone does not know that ringer mode.</string>
     <string name="ringer_error_not_changed">Android did not change the ringer. Do Not Disturb access may be needed.</string>
-    <string name="ringer_error_dnd">This ringer mode needs Do Not Disturb access. Allow it for Tether in the Android phone\'s settings.</string>
+    <string name="ringer_error_dnd">This ringer mode needs Do Not Disturb access. A notification on the Android phone opens the setting: allow Tether there, then try again.</string>
     <string name="you">You</string>
     <string name="mic_denied">Microphone permission is off: the other side cannot hear you. Allow it in Settings › Apps › Permissions › Microphone.</string>
     <string name="mic_unavailable">This phone\'s microphone could not be opened: the other side cannot hear you.</string>

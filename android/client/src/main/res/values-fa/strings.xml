@@ -156,7 +156,7 @@
     <string name="ringer_dnd_note">برای لرزش و بی‌صدا، Tether روی گوشی اندروید اجازهٔ «مزاحم نشوید» لازم دارد.</string>
     <string name="ringer_error_unknown_mode">گوشی اندروید این حالت زنگ را نمی‌شناسد.</string>
     <string name="ringer_error_not_changed">اندروید زنگ را تغییر نداد. شاید اجازهٔ «مزاحم نشوید» لازم باشد.</string>
-    <string name="ringer_error_dnd">این حالت زنگ اجازهٔ «مزاحم نشوید» می‌خواهد. در تنظیمات گوشی اندروید به Tether اجازه دهید.</string>
+    <string name="ringer_error_dnd">این حالت زنگ اجازهٔ «مزاحم نشوید» میخواهد. اعلانی روی گوشی اندروید تنظیمات را باز میکند: آنجا به تتر اجازه دهید و دوباره امتحان کنید.</string>
     <string name="you">شما</string>
     <string name="mic_denied">اجازهٔ میکروفون خاموش است: طرف مقابل صدای شما را نمی‌شنود. در تنظیمات › برنامه‌ها › مجوزها › میکروفون اجازه دهید.</string>
     <string name="mic_unavailable">میکروفون این گوشی باز نشد: طرف مقابل صدای شما را نمی‌شنود.</string>

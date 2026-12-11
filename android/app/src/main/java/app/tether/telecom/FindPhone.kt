@@ -127,11 +127,15 @@ class RingerControl(private val ctx: Context) {
     /** Null on success, else why not. Never throws. */
     fun set(mode: String?): String? {
         val m = parse(mode) ?: return "Unknown ringer mode"
-        return try {
+        val err = try {
             ctx.getSystemService(AudioManager::class.java).ringerMode = m
             if (this.mode() != mode) "Android did not change the ringer (Do Not Disturb access may be needed)" else null
         } catch (e: SecurityException) {
             "Do Not Disturb access is needed for $mode: allow Tether in Settings > Notifications > Do Not Disturb on the Android phone"
         } catch (t: Throwable) { t.message ?: t.javaClass.simpleName }
+        // Refused for lack of access: a notification here opens the Settings switch (a client cannot grant it).
+        if (err != null && m != AudioManager.RINGER_MODE_NORMAL && !runCatching { dndAccess() }.getOrDefault(true))
+            runCatching { app.tether.ui.DndNotice.show(ctx) }
+        return err
     }
 }

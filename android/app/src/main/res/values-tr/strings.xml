@@ -70,6 +70,8 @@
     <string name="helper_needs_wifi">Bu telefon Wi-Fi\'dan ayrılınca arama sesi durur: Android kablosuz hata ayıklamayı kapatır ve ses yardımcısını da durdurur. USB hata ayıklama açıkken yardımcı Wi-Fi olmadan da çalışmaya devam eder (kablo gerekmez; bazı bankacılık uygulamaları bu açıkken çalışmaz).</string>
     <string name="action_usb_debugging">USB hata ayıklamayı aç</string>
     <string name="helper_stops_on_unplug">USB kablosunu çıkarmak arama sesini durdurur: Samsung, kablo çıkarılınca USB hata ayıklamayı yeniden başlatır ve ses yardımcısı da onunla durur. Wi-Fi olmadan yeniden başlayamaz: kabloyu çıkardıktan sonra Wi-Fi\'ı birkaç saniye açın.</string>
+    <string name="notif_dnd_title">Rahatsız Etmeyin erişimine izin vermek için dokunun</string>
+    <string name="notif_dnd_text">Ana telefonunuz bu telefonu Sessiz veya Titreşim moduna almak istedi. Açılan listede Tether\'i açın ve tekrar deneyin.</string>
     <string name="notif_no_call_audio_title">Arama sesi yok: bu telefonda Wi-Fi\'ı kısa bir süre açın</string>
     <string name="notif_no_call_audio_text">Ses yardımcısı çalışmıyor (USB kablosu çıkarıldı veya Wi-Fi kapandı) ve Wi-Fi olmadan başlayamaz. Birkaç saniyelik Wi-Fi yeterlidir; USB hata ayıklama açıksa sonra Wi-Fi olmadan da çalışmaya devam eder.</string>
     <string name="selftest_result">Öz test: %1$s</string>
@@ -218,6 +220,8 @@
     <string name="ui_step_perms_body">Telefon, mesajlar, kişiler, arama kaydı, yakındaki cihazlar ve bildirimler. Tether bunları yalnızca iPhone\'unuza aktarır.</string>
     <string name="ui_step_dialer_title">Tether\'ı varsayılan telefon uygulaması yapın</string>
     <string name="ui_step_dialer_body">Böylece iPhone\'dan arama yapıp yanıtlayabilirsiniz. Mesajlarınız mevcut uygulamanızda kalır.</string>
+    <string name="ui_step_dnd_title">Rahatsız Etmeyin erişimine izin verin</string>
+    <string name="ui_step_dnd_body">Böylece ana telefonunuz bu telefonu Sessiz veya Titreşim moduna alabilir. İzin ver\'e dokunun ve listede Tether\'i açın.</string>
     <string name="ui_step_battery_title">Sınırsız pil kullanımına izin verin</string>
     <string name="ui_step_battery_body">Böylece bu telefon çantadayken Android Tether\'ı durdurmaz.</string>
     <string name="ui_step_audio_title">Arama sesini açın</string>
