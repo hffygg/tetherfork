@@ -1151,11 +1151,18 @@ class MainActivity : Activity() {
             var moreView: View? = null
             fun more() {
                 val anchor = moreView ?: return
-                PopupMenu(this@MainActivity, anchor).apply {
-                    moreItems.forEachIndexed { i, (iconId, name, _) -> menu.add(0, i, i, name).icon = icon(iconId, R.color.text, 22) }
-                    if (android.os.Build.VERSION.SDK_INT >= 29) setForceShowIcon(true)
-                    setOnMenuItemClickListener { mi -> moreItems.getOrNull(mi.itemId)?.third?.invoke(); true }
-                }.show()
+                // Drawn here rather than with PopupMenu: its forced icons overlap the text instead of making room for it.
+                var popup: android.widget.PopupWindow? = null
+                val rows = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(6)); clipToOutline = true
+                    moreItems.forEach { (iconId, name, action) ->
+                        addView(menuRow(iconId, name) { popup?.dismiss(); action() }, LinearLayout.LayoutParams(-1, -2)) }
+                }
+                popup = android.widget.PopupWindow(rows, -2, -2, true).apply {
+                    setBackgroundDrawable(GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(col(R.color.surface)) })
+                    elevation = dp(8).toFloat(); isOutsideTouchable = true
+                    showAsDropDown(anchor, 0, 0, Gravity.END)
+                }
             }
             val some = picked.isNotEmpty()
             listOf(
@@ -1185,6 +1192,18 @@ class MainActivity : Activity() {
     }
 
     /** An action of the conversations bar: its icon over its name, with a ripple; faded when nothing is picked. */
+    /** One row of a ⋮ menu: the icon, then the name after a real gap; start and end follow the reading direction. */
+    private fun menuRow(iconId: Int, name: String, colorId: Int = R.color.text, onClick: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPaddingRelative(dp(16), 0, dp(28), 0); minimumHeight = dp(48); minimumWidth = dp(196)
+        background = android.graphics.drawable.RippleDrawable(rippleColor(colorId), null, GradientDrawable().apply { setColor(col(R.color.text)) })
+        addView(ImageView(context).apply { setImageDrawable(icon(iconId, colorId, 22)) }, LinearLayout.LayoutParams(dp(22), dp(22)))
+        addView(label(name, colorId, 16f).apply { maxLines = 1; setPadding(0, 0, 0, 0); textAlignment = View.TEXT_ALIGNMENT_VIEW_START },
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(16) })
+        isClickable = true; isFocusable = true; contentDescription = name
+        setOnClickListener { onClick() }
+    }
+
     private fun chatAction(iconId: Int, name: String, colorId: Int = R.color.text, onClick: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(6)); minimumHeight = dp(56)
         background = android.graphics.drawable.RippleDrawable(rippleColor(colorId), null, GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(col(R.color.text)) })
