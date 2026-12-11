@@ -150,6 +150,14 @@
     <string name="unpair_confirm">Unpair the Android phone? Its texts, contacts and calls are removed from this phone.</string>
     <string name="vpn_up">A VPN is up on the Android phone</string>
     <string name="waiting_for_phone">Waiting for the Android phone…</string>
+    <string name="ringer_title">Android phone ringer</string>
+    <string name="ringer_ring">Ring</string>
+    <string name="ringer_vibrate">Vibrate</string>
+    <string name="ringer_silent">Silent</string>
+    <string name="ringer_dnd_note">Vibrate and Silent need Do Not Disturb access for Tether on the Android phone.</string>
+    <string name="ringer_error_unknown_mode">The Android phone does not know that ringer mode.</string>
+    <string name="ringer_error_not_changed">Android did not change the ringer. Do Not Disturb access may be needed.</string>
+    <string name="ringer_error_dnd">This ringer mode needs Do Not Disturb access. Allow it for Tether in the Android phone\'s settings.</string>
     <string name="you">You</string>
     <string name="mic_denied">Microphone permission is off: the other side cannot hear you. Allow it in Settings › Apps › Permissions › Microphone.</string>
     <string name="mic_unavailable">This phone\'s microphone could not be opened: the other side cannot hear you.</string>
@@ -211,6 +219,8 @@
     <string name="copied">Copied</string>
     <string name="delete_texts_confirm">Delete %d texts on the Android phone?</string>
     <string name="action_read">Read</string>
+    <string name="action_pin">Pin</string>
+    <string name="action_unpin">Unpin</string>
     <string name="read_all">Read all</string>
     <string name="read_all_title">Mark all as read?</string>
     <plurals name="read_all_message">

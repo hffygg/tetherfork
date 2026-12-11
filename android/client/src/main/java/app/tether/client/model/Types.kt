@@ -72,12 +72,16 @@ data class Sim(val slot: Int, val sub: Int, val name: String, val carrier: Strin
     }
 }
 
-/** Blocked numbers and muted conversations as the Android phone keeps them (the source of truth). */
-data class BlockLists(val blocked: List<String> = emptyList(), val muted: List<Long> = emptyList(), val system: Boolean = false) {
+/** Blocked numbers, muted and pinned conversations as the Android phone keeps them (the source of truth).
+ *  [pinned]: newest pin first; empty from Android phones without pins. */
+data class BlockLists(val blocked: List<String> = emptyList(), val muted: List<Long> = emptyList(), val system: Boolean = false,
+                      val pinned: List<Long> = emptyList()) {
     fun isBlocked(number: String): Boolean { val k = numberKey(number); return k.isNotEmpty() && blocked.any { numberKey(it) == k } }
     fun json(): JSONObject = JSONObject().put("blocked", JSONArray(blocked)).put("muted", JSONArray(muted)).put("system", system)
+        .put("pinned", JSONArray(pinned))
     companion object {
-        fun of(o: JSONObject) = BlockLists(o.optJSONArray("blocked").strings(), o.optJSONArray("muted").longs(), o.optBoolean("system"))
+        fun of(o: JSONObject) = BlockLists(o.optJSONArray("blocked").strings(), o.optJSONArray("muted").longs(), o.optBoolean("system"),
+            o.optJSONArray("pinned").longs().filter { it > 0 }.distinct())
     }
 }
 

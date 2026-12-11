@@ -10,7 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Blocked numbers and muted conversations, kept on this phone so every client (iPhone, Mac) sees the same.
+ * Blocked numbers, muted and pinned conversations, kept on this phone so every client (iPhone, Mac) sees the same.
  *
  * Blocking uses Android's own block list (BlockedNumberContract) when Tether may write it, which it may as the
  * default phone app: the system then refuses those calls and texts itself, as if blocked in the Phone app.
@@ -94,9 +94,26 @@ class Lists(private val ctx: Context) {
         prefs.edit().putString("muted", JSONArray(m).toString()).apply()
     }
 
+    /** Conversations pinned to the top of the clients' Messages list (thread ids), the most recently pinned first. */
+    fun pinned(): List<Long> = try {
+        val a = JSONArray(prefs.getString("pinned", "[]"))
+        (0 until a.length()).map { a.getLong(it) }
+    } catch (t: Throwable) { emptyList() }
+
+    fun isPinned(thread: Long) = thread in pinned()
+
+    /** Pins [thread] at the front (once), or unpins it. False, and nothing changes, for an id that is no conversation. */
+    fun setPinned(thread: Long, on: Boolean): Boolean {
+        if (thread <= 0) return false
+        val p = pinned().filter { it != thread }.toMutableList()
+        if (on) p.add(0, thread)
+        prefs.edit().putString("pinned", JSONArray(p).toString()).apply()
+        return true
+    }
+
     /** The "lists" message body. */
     fun json(): JSONObject = JSONObject().put("blocked", JSONArray(blocked())).put("muted", JSONArray(muted()))
-        .put("system", systemAvailable())
+        .put("pinned", JSONArray(pinned())).put("system", systemAvailable())
 
     companion object { const val TAG = "Tether" }
 }

@@ -92,6 +92,14 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
     var net: JSONObject? = null; private set
     var netPending: String? = null; private set
     var netError: String? = null; private set
+    /** The Android phone's ringer, "normal" | "vibrate" | "silent", from its status (the last known one is kept). */
+    var ringer: String? = null; private set
+    /** Do Not Disturb access on the Android phone; [dndAccessKnown] false until a status says (older phones omit it). */
+    var dndAccess = false; private set
+    var dndAccessKnown = false; private set
+    /** The mode asked for with ringer.set while its answer is awaited, and why the last request failed. */
+    var ringerPending: String? = null; private set
+    var ringerError: String? = null; private set
     var selftest: JSONObject? = null; private set
     var problem: Problem? = null
     var syncing = false; private set
@@ -156,6 +164,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     val favourites get() = contacts.filter { it.starred }
     fun isMuted(thread: Long) = thread in lists.muted
+    fun isPinned(thread: Long) = thread in lists.pinned
     fun isBlocked(number: String) = lists.isBlocked(number)
 
     fun draft(address: String) = drafts[numberKey(address)] ?: ""
@@ -275,6 +284,14 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         persist()
     }
 
+    /** Pins a conversation to the top of Messages (a new pin first, as the Android phone keeps them), or unpins it. */
+    fun setPinned(thread: Long, on: Boolean) {
+        if (thread <= 0 || !requireLink()) return
+        lists = lists.copy(pinned = (if (on) listOf(thread) else emptyList()) + lists.pinned.filterNot { it == thread })
+        link.send(T.LISTS_SET, JSONObject().put("what", "pin").put("thread", thread).put("on", on), expectReply = true)
+        persist()
+    }
+
     // ------------------------------------------------------------------ contacts
 
     private fun phonesJson(phones: List<Phone>) = JSONArray(phones.map { it.json() })
@@ -323,6 +340,26 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
     fun setNet(what: String, on: Boolean) = netRequest(what, JSONObject().put("what", what).put("on", on))
     fun setDataSim(sub: Int) = netRequest("dataSub", JSONObject().put("what", "dataSub").put("on", true).put("sub", sub))
     fun setNetworkMode(slot: Int, mode: String) = netRequest("rat$slot", JSONObject().put("what", "rat").put("on", true).put("slot", slot).put("mode", mode))
+
+    private var ringerWrite: NetworkRequest? = null
+
+    /** Asks the Android phone for another ringer mode; one request at a time, settled by its own ringer.result. */
+    fun setRinger(mode: String) {
+        if (!link.isConnected || ringerPending != null) return
+        ringerPending = mode
+        ringerError = null
+        val id = link.send(T.RINGER_SET, JSONObject().put("mode", mode), expectReply = true)
+        if (id == 0) { ringerPending = null; ringerError = Problem.NO_ANSWER; fx.changed(); return }
+        val request = NetworkRequest(id)
+        ringerWrite = request
+        // A lost reply must not leave the buttons greyed out for ever.
+        fx.schedule(35_000) {
+            if (ringerWrite === request) {
+                ringerWrite = null; ringerPending = null; ringerError = Problem.NO_ANSWER; fx.changed()
+            }
+        }
+        fx.changed()
+    }
     private var netAskedAt: Long? = null
     /** The switches' values are known (an error answer carries none). */
     val netKnown: Boolean get() = net?.has("data") == true
@@ -524,6 +561,10 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         netError = null
         netPending = null
         netWrite = null
+        // The request goes with the link: its timeout then finds nothing, so no false "no answer" after reconnecting.
+        ringerPending = null
+        ringerWrite = null
+        ringerError = null
         fx.changed()
     }
 
@@ -533,6 +574,9 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
             T.STATUS -> {
                 status = b   // saved with the next real change
                 hasLiveStatus = true
+                // A status without these fields keeps what is known (the buttons must not jump back to Ring).
+                if (b.has("ringer")) ringer = b.optStringOrNull("ringer")
+                if (b.has("dnd")) { dndAccessKnown = true; dndAccess = b.optBoolean("dnd") }
             }
             T.SMS_BATCH -> {
                 val items = b.optJSONArray("items").mapObjects(::smsOf)
@@ -656,6 +700,15 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
                 // A state pushed because another client flipped a switch must not clear our own pending one.
                 if (re != null && re == netWrite?.id) { netPending = null; netWrite = null }
             }
+            T.RINGER_RESULT -> {
+                // Only the answer to this client's own pending request: a late one after its timeout, or another
+                // request's, changes nothing here (the next status brings the phone's mode).
+                if (re == null || re != ringerWrite?.id) return true
+                ringerWrite = null
+                ringerPending = null
+                if (b.has("mode")) ringer = b.optStringOrNull("mode")
+                ringerError = if (b.optBoolean("ok")) null else b.optStringOrNull("err") ?: Problem.NO_ANSWER
+            }
             T.SELFTEST_RESULT -> selftest = b
             T.USSD_RESULT -> {
                 // Only the answer to this client's own pending code.
@@ -757,6 +810,7 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         sms = emptyList(); contacts = emptyList(); recents = emptyList(); contactsVersion = ""
         readUpTo.clear(); starred.clear(); awaitingReport.clear(); deliveredIds.clear(); drafts.clear(); threadSim.clear(); textSim.clear(); status = null; lists = BlockLists(); scheduled = emptyList(); smsSyncedUpTo = null
         outbox = emptyList(); recentsSeenUpTo = null; net = null; pendingRead.clear(); pendingSms.clear(); smsIndex.clear()
+        ringer = null; dndAccess = false; dndAccessKnown = false; ringerPending = null; ringerWrite = null; ringerError = null
         rebuildIndex(); persist()
     }
 

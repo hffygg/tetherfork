@@ -225,11 +225,14 @@
       "ios": [{"file": "ios/TetherTests/AppModelReceivedTests.swift", "tests": ["testNetStateFullFields", "testNetStateErrorKeepsValues"]}]
     },
     "lists.set": {
-      "android": [{"file": "android/app/src/test/java/app/tether/hub/HubContactsTest.kt", "tests": ["blockingUsesAndroidsListAndEveryClientGetsTheLists", "mutingAConversationAndUnknownLists"]}],
+      "android": [{"file": "android/app/src/test/java/app/tether/hub/HubContactsTest.kt", "tests": ["blockingUsesAndroidsListAndEveryClientGetsTheLists", "mutingAConversationAndUnknownLists", "pinningAConversationAndAPinWithoutOne"]}],
+      "client": [{"file": "android/client/src/test/java/app/tether/client/ClientStateTest.kt", "tests": ["pinsGoFirstNewestFirstAndThePhonesAnswerIsTheTruth"]}],
       "ios": [{"file": "ios/TetherTests/AppModelSendTests.swift", "tests": ["testListsSetBodies"]}]
     },
     "lists": {
-      "android": [{"file": "android/app/src/test/java/app/tether/hub/HubSyncTest.kt", "tests": ["fullSyncSendsEverythingInOrderAndNamesTheClient"]}],
+      "android": [{"file": "android/app/src/test/java/app/tether/hub/HubSyncTest.kt", "tests": ["fullSyncSendsEverythingInOrderAndNamesTheClient"]},
+                  {"file": "android/app/src/test/java/app/tether/data/ListsRepoTest.kt", "tests": ["pinsKeepTheOrderTheyWerePinnedInNewestFirst"]}],
+      "client": [{"file": "android/client/src/test/java/app/tether/client/ClientStateTest.kt", "tests": ["pinsGoFirstNewestFirstAndThePhonesAnswerIsTheTruth"]}],
       "ios": [{"file": "ios/TetherTests/AppModelReceivedTests.swift", "tests": ["testLists"]}]
     },
     "sync.ids": {

@@ -9,6 +9,10 @@
       "muted": [
         7
       ],
+      "pinned": [
+        9,
+        7
+      ],
       "system": true,
       "where": "system"
     },

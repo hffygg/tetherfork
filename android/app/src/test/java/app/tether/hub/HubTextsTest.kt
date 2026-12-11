@@ -124,12 +124,13 @@ class HubTextsTest {
         Phone.sms("+10000000001", "a"); Phone.sms("+10000000001", "b")
         val other = Phone.sms("+10000000002", "other")
         val thread = Phone.threadOf("+10000000001")
-        app.lists.setMuted(thread, true)
+        app.lists.setMuted(thread, true); app.lists.setPinned(thread, true)
         val c = FakeClient(app).connect()
         val r = c.ask(T.SMS_DELETE, JSONObject().put("thread", thread), T.SMS_DELETED)
         assertTrue(r.b.getBoolean("ok")); assertEquals(thread, r.b.getLong("thread")); assertEquals(2, r.b.getJSONArray("ids").length())
         assertEquals(listOf(other), Phone.smsIds())
         assertFalse(app.lists.isMuted(thread))
+        assertFalse("a later chat with the same id must not start pinned", app.lists.isPinned(thread))
     }
 
     @Test fun aNewTextIsPushedLiveButNotFromABlockedSender() {

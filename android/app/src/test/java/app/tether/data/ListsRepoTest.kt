@@ -61,4 +61,23 @@ class ListsRepoTest {
         assertEquals(99L, json.getJSONArray("muted").getLong(0))
         assertTrue(json.getBoolean("system"))
     }
+
+    @Test fun pinsKeepTheOrderTheyWerePinnedInNewestFirst() {
+        val lists = Lists(Phone.app)
+        assertTrue(lists.setPinned(42L, true)); lists.setPinned(99L, true); lists.setPinned(55L, true)
+        assertEquals(listOf(55L, 99L, 42L), Lists(Phone.app).pinned())
+        lists.setPinned(99L, false)
+        assertEquals(listOf(55L, 42L), lists.pinned())
+        lists.setPinned(42L, true)   // pinned again: back to the front, and only once
+        assertEquals(listOf(42L, 55L), lists.pinned())
+        val json = lists.json().getJSONArray("pinned")
+        assertEquals(listOf(42L, 55L), (0 until json.length()).map { json.getLong(it) })
+        assertTrue(lists.isPinned(55L)); assertFalse(lists.isPinned(99L))
+    }
+
+    @Test fun aPinWithoutARealConversationIsRefused() {
+        val lists = Lists(Phone.app)
+        assertFalse(lists.setPinned(-1L, true)); assertFalse(lists.setPinned(0L, true))
+        assertEquals(emptyList<Long>(), lists.pinned())
+    }
 }
