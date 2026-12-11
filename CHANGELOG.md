@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Calls no longer start late and echo after Android restarts itself on the SIM phone.** When the SIM phone's
+  system restarted in the background (a soft restart or system crash), Tether's app came back by itself but the call
+  helper kept running with a link to the old system: every call after that waited 5-12 s for its audio, lost the
+  interception method and went out through `telephony_tx`, where the main phone heard its own voice coming back. Only a
+  reinstall or a reboot fixed it (seen on a Galaxy S23 FE, One UI 8.5). The helper now checks its link to the system
+  every 10 s and at the start of every call; once it is gone, the helper exits and the app starts a fresh one at
+  once. The link log says "audio helper restarting: Android's system restarted under it".
 - **The original project's call system (1.3.4 – 1.3.6) is taken as it is** (see "Original project 1.3.4 – 1.3.6"
   below): its microphone and earpiece handling, the **Muted** setting, call sounds from the start of an outgoing call,
   the SIM for a call (the one last used with that number) and one silent call no longer stopping call audio for good.
