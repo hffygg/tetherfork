@@ -230,6 +230,16 @@ object HelperMain {
             // Reuse the address: a just-stopped helper's connections linger in TIME_WAIT on this port.
             val ss = ServerSocket().apply { reuseAddress = true; bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 8) }
             ShellEnv.log("listening on 127.0.0.1:$port")
+            // Android's system restarted under us (SystemLink): nothing here can be rebuilt, so the helper exits and the
+            // app starts a fresh one at once (exit code SystemLink.EXIT_CODE).
+            SystemLink.watch { why ->
+                ShellEnv.log("Android's system restarted: the helper exits so the app starts a fresh one ($why)")
+                // The app logs the reason and relaunches at once (HelperBridge: INFO `exiting`).
+                info(JSONObject().put("exiting", JSONObject().put("reason", "system-restart").put("why", why)))
+                runCatching { Thread.sleep(200) }
+                runCatching { CallAudio.restoreLocalCallAudio() }
+                exitProcess(SystemLink.EXIT_CODE)
+            }
             // A helper that died mid-call would leave the phone muted for its next call: always start clean.
             CallAudio.restoreLocalCallAudio()
             // Whether the codec can take the phone's mics out of calls (asks su once; never holds up the app's connect).
@@ -259,6 +269,8 @@ object HelperMain {
                         quit = session(s, authDone)
                     } catch (e: Exception) {
                         ShellEnv.log("session ended: $e")
+                        // A dead system link ends the helper (SystemLink.watch exits), not just this session.
+                        SystemLink.report(e, "session")
                     } finally {
                         // Only the session that owns the audio may stop it (a newer one may already have started).
                         withAudio { if (current === s) { stop(CallForward.OffReason.HELPER_STOP); current = null } }
@@ -368,6 +380,9 @@ object HelperMain {
         private fun activeForMs(): Long = if (callActive && activeSinceMs > 0) System.currentTimeMillis() - activeSinceMs else -1
 
         private fun start(cfg: JSONObject) = withAudio {
+            // Before anything of the call opens: a dead system link would cost the call 5-12 s and the interception API
+            // (SystemLink); the helper exits here instead and the app starts a fresh one.
+            SystemLink.checkNow("call start")
             stop()
             val rate = cfg.optInt("rate", 16000)
             this.rate = rate

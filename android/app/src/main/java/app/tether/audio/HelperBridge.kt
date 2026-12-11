@@ -104,6 +104,9 @@ class HelperBridge(private val ctx: Context) {
 
     val connected get() = sock != null && hello != null
 
+    /** The helper said it exits because Android's system restarted under it (SystemLink): relaunch at once. */
+    @Volatile private var exitWhy: String? = null
+
     /** Kept for symmetry with the service start-up; tries to attach to an already running helper. */
     fun listen() {
         Thread({ tryConnect() }, "helper-connect").start()
@@ -153,7 +156,10 @@ class HelperBridge(private val ctx: Context) {
                     INFO -> {
                         val o = JSONObject(String(p))
                         val pend = pending
-                        if (o.has("autodiag")) {
+                        if (o.has("exiting")) {
+                            exitWhy = o.optJSONObject("exiting")?.optString("why")?.takeIf { it.isNotEmpty() } ?: "system restart"
+                            Log.w(TAG, "helper exiting: $exitWhy")
+                        } else if (o.has("autodiag")) {
                             Log.i(TAG, "helper diagnostics snapshot: ${o.optString("trigger")}")
                             onDiag?.invoke(o)
                         } else if (o.has("precise")) {
@@ -198,10 +204,14 @@ class HelperBridge(private val ctx: Context) {
                 val wasUp = hello != null
                 sock = null; out = null; hello = null; lastInfo = null; lastUplink = null; lastMic = null
                 // In the link log: a helper gone with adbd (USB unplug on Samsung, Wi-Fi off) explains silent calls later.
-                if (wasUp) app.tether.link.LinkLog.add("audio helper stopped (its connection closed)" +
+                val why = exitWhy; exitWhy = null
+                if (wasUp && why != null) app.tether.link.LinkLog.add("audio helper restarting: Android's system restarted under it ($why)")
+                else if (wasUp) app.tether.link.LinkLog.add("audio helper stopped (its connection closed)" +
                     (if (whyStopped() == "wifi") ": the phone is not on Wi-Fi, so it cannot start again until Wi-Fi is on for a moment" else ""))
                 // Whoever waits for an answer from this helper stops waiting now (not after its 20-25 s timeout).
                 pending?.second?.completeExceptionally(java.io.IOException("helper gone")); pending = null
+                // A helper that left because the system restarted is replaced now, not at the next call or reconcile.
+                if (why != null) { nextAttemptAt = 0; failures = 0; kick() }
             }
             runCatching { c.close() }
             onChange?.invoke()

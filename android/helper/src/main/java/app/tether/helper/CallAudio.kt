@@ -866,7 +866,8 @@ object CallAudio {
 
     // ---------------------------------------------------------------- audio modes (MicPath)
 
-    fun audioMode(): Int = runCatching { am.mode }.getOrDefault(-1)
+    /** The phone's audio mode, -1 when unreadable; a dead system link is reported (SystemLink: the helper exits). */
+    fun audioMode(): Int = runCatching { am.mode }.onFailure { SystemLink.report(it, "audioMode") }.getOrDefault(-1)
 
     /** Whether the audio policy declares MODE_CALL_SCREENING (else AudioService ignores a request for it). */
     fun screeningSupported(): Boolean = Build.VERSION.SDK_INT >= 30 && runCatching { am.isCallScreeningModeSupported }.getOrDefault(false)

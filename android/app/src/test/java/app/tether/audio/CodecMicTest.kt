@@ -51,7 +51,10 @@ class CodecMicTest {
         assertTrue(s, s.contains("last1=\$v; tinymix \"DMIC MUX8\" ZERO"))
         assertTrue("put back only where still ZERO", s.contains("[ \"$(cur \"DMIC MUX8\")\" = ZERO ] && tinymix \"DMIC MUX8\" \"\$last1\""))
         assertTrue("bounded", s.contains("+ 60 ))"))
-        val sh = ProcessBuilder("sh", "-n", "-c", s).redirectErrorStream(true).start()
+        // The script goes in on stdin, not as a -c argument: on Windows, Java quotes arguments for a command line and
+        // the script's own quotes break that, so sh would see a cut-off script.
+        val sh = ProcessBuilder("sh", "-n").redirectErrorStream(true).start()
+        sh.outputStream.bufferedWriter().use { it.write(s) }
         assertEquals("a shell parses it: " + sh.inputStream.bufferedReader().readText(), 0, sh.waitFor())
         assertTrue("ends by itself outside a call", s.contains("grep -q \"Actual mode = MODE_NORMAL\"") && s.contains("[ \$idle -ge 2 ] && break"))
     }
