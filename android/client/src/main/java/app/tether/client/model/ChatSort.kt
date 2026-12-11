@@ -86,12 +86,15 @@ object ChatRules {
  *   only in All (it is never out of All).
  * - [folders]: the user's own folders (they can be deleted; the categories cannot, only hidden).
  * - [order]: the chips' order after All ("c:<CATEGORY>", "f:<id>"); [hidden]: categories whose chip is hidden.
+ * - [pins]: per chip (its key, All's included), the chats pinned to its top, the newest pin first. A pin belongs to
+ *   the chip it was made in only.
  */
 class ChatSort(json: String?, private val save: (String) -> Unit) {
     var moved: Map<Long, Set<ChatCategory>> = emptyMap(); private set
     var folders: List<ChatFolder> = emptyList(); private set
     var order: List<String> = emptyList(); private set
     var hidden: Set<ChatCategory> = emptySet(); private set
+    var pins: Map<String, List<Long>> = emptyMap(); private set
 
     init {
         runCatching {
@@ -106,6 +109,10 @@ class ChatSort(json: String?, private val save: (String) -> Unit) {
             folders = o.optJSONArray("folders")?.let { a -> (0 until a.length()).map { ChatFolder.of(a.getJSONObject(it)) } } ?: emptyList()
             order = o.optJSONArray("order")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
             hidden = o.optJSONArray("hidden")?.let { a -> (0 until a.length()).mapNotNullTo(HashSet()) { cat(a.optString(it)) } } ?: emptySet()
+            // Choices saved before per-chip pins have none.
+            pins = o.optJSONObject("pins")?.let { p -> p.keys().asSequence().mapNotNull { k ->
+                p.optJSONArray(k)?.let { a -> k to (0 until a.length()).map { a.optLong(it, -1) }.filter { it > 0 }.distinct() }
+            }.filter { it.second.isNotEmpty() }.toMap() } ?: emptyMap()
         }
     }
 
@@ -126,7 +133,7 @@ class ChatSort(json: String?, private val save: (String) -> Unit) {
 
     /** Adds (or replaces, by id) [f]. */
     fun put(f: ChatFolder) { folders = folders.filterNot { it.id == f.id } + f; persist() }
-    fun remove(id: Long) { folders = folders.filterNot { it.id == id }; order = order - "f:$id"; persist() }
+    fun remove(id: Long) { folders = folders.filterNot { it.id == id }; order = order - "f:$id"; pins = pins - "f:$id"; persist() }
     fun newId(): Long = (folders.maxOfOrNull { it.id } ?: 0) + 1
 
     /** Puts [threads] in folder [id], or takes them out when [on] is false (also those a kind of it brings in). */
@@ -150,17 +157,37 @@ class ChatSort(json: String?, private val save: (String) -> Unit) {
     /** Hides (or shows again) the chip of category [c]; its chats stay in All and in their other chips. */
     fun setHidden(c: ChatCategory, on: Boolean) { hidden = if (on) hidden + c else hidden - c; persist() }
 
-    /** Forgets deleted chats, so their ids do not linger in the choices. */
+    /** The chats pinned in [chip] (its key), the newest pin first. */
+    fun pinned(chip: String): List<Long> = pins[chip].orEmpty()
+
+    fun isPinned(chip: String, thread: Long) = thread in pinned(chip)
+
+    /**
+     * Pins [threads] to the top of [chip] only, or unpins them there. Several at once keep their given order on top
+     * (the first one highest); a chat pinned again moves to the top, once.
+     */
+    fun setPinned(chip: String, threads: List<Long>, on: Boolean) {
+        val ids = threads.filter { it > 0 }.distinct()
+        if (ids.isEmpty()) return
+        val rest = pinned(chip).filterNot { it in ids }
+        val p = if (on) ids + rest else rest
+        pins = if (p.isEmpty()) pins - chip else pins + (chip to p)
+        persist()
+    }
+
+    /** Forgets deleted chats, so their ids do not linger in the choices (their pins in every chip too). */
     fun forget(threads: Collection<Long>) {
         val gone = threads.toSet()
         val m = moved.filterKeys { it !in gone }
         val f = folders.map { it.copy(threads = it.threads - gone, excluded = it.excluded - gone) }
-        if (m != moved || f != folders) { moved = m; folders = f; persist() }
+        val p = pins.mapValues { (_, l) -> l.filterNot { it in gone } }.filterValues { it.isNotEmpty() }
+        if (m != moved || f != folders || p != pins) { moved = m; folders = f; pins = p; persist() }
     }
 
     private fun persist() {
         val m = JSONObject().apply { moved.forEach { (t, c) -> put(t.toString(), JSONArray(c.map { it.name })) } }
         save(JSONObject().put("moved", m).put("folders", JSONArray(folders.map { it.toJson() }))
-            .put("order", JSONArray(order)).put("hidden", JSONArray(hidden.map { it.name })).toString())
+            .put("order", JSONArray(order)).put("hidden", JSONArray(hidden.map { it.name }))
+            .put("pins", JSONObject().apply { pins.forEach { (k, l) -> put(k, JSONArray(l)) } }).toString())
     }
 }

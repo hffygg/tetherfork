@@ -149,6 +149,14 @@
     <string name="unpair_confirm">Android telefonla eşleştirme kaldırılsın mı? Mesajları, kişileri ve aramaları bu telefondan silinir.</string>
     <string name="vpn_up">Android telefonda bir VPN açık</string>
     <string name="waiting_for_phone">Android telefon bekleniyor…</string>
+    <string name="ringer_title">Android telefonun zil sesi</string>
+    <string name="ringer_ring">Çal</string>
+    <string name="ringer_vibrate">Titreş</string>
+    <string name="ringer_silent">Sessiz</string>
+    <string name="ringer_dnd_note">Titreş ve Sessiz için Android telefonda Tether\'e Rahatsız Etmeyin erişimi gerekir.</string>
+    <string name="ringer_error_unknown_mode">Android telefon bu zil modunu tanımıyor.</string>
+    <string name="ringer_error_not_changed">Android zil sesini değiştirmedi. Rahatsız Etmeyin erişimi gerekebilir.</string>
+    <string name="ringer_error_dnd">Bu zil modu Rahatsız Etmeyin erişimi ister. Android telefondaki bir bildirim ayarı açar: orada Tether\'e izin verin ve tekrar deneyin.</string>
     <string name="you">Siz</string>
     <string name="mic_denied">Mikrofon izni kapalı: karşı taraf sizi duyamıyor. Ayarlar › Uygulamalar › İzinler › Mikrofon\'dan izin verin.</string>
     <string name="mic_unavailable">Bu telefonun mikrofonu açılamadı: karşı taraf sizi duyamıyor.</string>
@@ -209,6 +217,8 @@
     <string name="copied">Kopyalandı</string>
     <string name="delete_texts_confirm">Android telefondaki %d mesaj silinsin mi?</string>
     <string name="action_read">Okundu</string>
+    <string name="action_pin">Sabitle</string>
+    <string name="action_unpin">Sabitlemeyi kaldır</string>
     <string name="read_all">Tümünü oku</string>
     <string name="read_all_title">Tümü okundu olarak işaretlensin mi?</string>
     <plurals name="read_all_message">

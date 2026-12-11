@@ -919,6 +919,8 @@ class MainActivity : Activity() {
     private fun messages() {
         val s = app.state
         val sort = app.chatSort
+        // Pins from builds that kept one list for every chip: into All, once.
+        s.takeLegacyPins().takeIf { it.isNotEmpty() }?.let { sort.setPinned(CHIP_ALL, it, true) }
         val all = s.conversations
         val index = chatIndex.of(s.sms)
         val cats = all.associate { c -> c.thread to index.categories(sort, c.thread, c.address, s.name(c.address) != null) }
@@ -931,7 +933,11 @@ class MainActivity : Activity() {
         }
         val q = Search.fold(query.trim())
         val convs = all.filter { c -> inChip(c, chatFilter) && (Search.matches(query, listOfNotNull(s.name(c.address)), listOf(c.address)) ||
-            (q.length > 1 && index.textHas(c.thread, q))) }
+            (q.length > 1 && index.textHas(c.thread, q))) }.let { shown ->
+            // This chip's pinned chats first, in the order they were pinned (the newest on top); the rest keep their order.
+            val pins = sort.pinned(chatFilter)
+            if (pins.isEmpty()) shown else shown.sortedBy { c -> pins.indexOf(c.thread).let { if (it < 0) Int.MAX_VALUE else it } }
+        }
         // The chips under the search field (built with the list, refilled on every change: counts, folders).
         val fresh = !(list != null && listTab == tab)
         if (fresh) chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(2), 0, dp(8)) }
@@ -1097,9 +1103,9 @@ class MainActivity : Activity() {
     }
 
     /**
-     * While picking: the search row gives way to a bar (✕, how many, select all) and a row of actions for the picked
-     * conversations: Read, Mute / Unmute, Block / Unblock, Delete, and Call when there is one. Both stay above the
-     * list, so they stay in place while it scrolls.
+     * While picking: the search row gives way to a bar (✕, how many, select all) and a row of five actions for the
+     * picked conversations: Call (one chat only, else faded), Copy (their numbers), Read, Delete and ⋮ More, whose
+     * menu holds the rest (Pin, Mute, Move, Block, and any new action). Both stay above the list while it scrolls.
      */
     private fun chatSelectionBar(convs: List<app.tether.client.model.Conversation>) {
         val box = listFrame?.parent as? LinearLayout ?: return
@@ -1124,29 +1130,58 @@ class MainActivity : Activity() {
                 if (allPicked) R.color.accent else R.color.text) { if (allPicked) set.clear() else set.addAll(all); render() })
         }
         val muted = picked.isNotEmpty() && picked.all { s.isMuted(it.thread) }
+        val pinned = picked.isNotEmpty() && picked.all { app.chatSort.isPinned(chatFilter, it.thread) }
         val blocked = picked.isNotEmpty() && picked.all { s.isBlocked(it.address) }
         val one = picked.singleOrNull()
         fun done() { stopPicking() }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(4)); background = bar()
-            listOfNotNull(
-                one?.let { c -> chatAction(R.drawable.ic_call, getString(R.string.call)) { callChoosingSim(c.address, rememberedFor = c.address); done() } },
-                one?.let { c -> chatAction(R.drawable.ic_copy, getString(R.string.copy_number)) {
-                    copy(c.address); android.widget.Toast.makeText(this@MainActivity, R.string.copied, android.widget.Toast.LENGTH_SHORT).show(); done() } },
-                chatAction(R.drawable.ic_mark_read, getString(R.string.action_read)) { picked.forEach { s.markRead(it.thread) }; done() },
-                chatAction(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, getString(if (muted) R.string.unmute else R.string.mute)) {
+            // The ⋮ menu: every action not on the bar. A new action is one more line here; the bar keeps five.
+            val moreItems: List<Triple<Int, String, () -> Unit>> = listOf(
+                Triple(R.drawable.ic_push_pin, getString(if (pinned) R.string.action_unpin else R.string.action_pin)) {
+                    // Only in the chip shown (All included); the picked chats keep their order on top of it.
+                    app.chatSort.setPinned(chatFilter, picked.map { it.thread }, !pinned); done() },
+                Triple(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, getString(if (muted) R.string.unmute else R.string.mute)) {
                     picked.forEach { s.setMuted(it.thread, !muted) }; done() },
-                chatAction(R.drawable.ic_folder, getString(R.string.move)) { moveChats(picked) },
-                chatAction(R.drawable.ic_block, getString(if (blocked) R.string.unblock else R.string.block)) {
+                Triple(R.drawable.ic_folder, getString(R.string.move)) { moveChats(picked) },
+                Triple(R.drawable.ic_block, getString(if (blocked) R.string.unblock else R.string.block)) {
                     picked.map { it.address }.distinct().forEach { s.setBlocked(it, !blocked) }; done() },
+            )
+            var moreView: View? = null
+            fun more() {
+                val anchor = moreView ?: return
+                // Drawn here rather than with PopupMenu: its forced icons overlap the text instead of making room for it.
+                var popup: android.widget.PopupWindow? = null
+                val rows = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(6)); clipToOutline = true
+                    moreItems.forEach { (iconId, name, action) ->
+                        addView(menuRow(iconId, name) { popup?.dismiss(); action() }, LinearLayout.LayoutParams(-1, -2)) }
+                }
+                popup = android.widget.PopupWindow(rows, -2, -2, true).apply {
+                    setBackgroundDrawable(GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(col(R.color.surface)) })
+                    elevation = dp(8).toFloat(); isOutsideTouchable = true
+                    showAsDropDown(anchor, 0, 0, Gravity.END)
+                }
+            }
+            val some = picked.isNotEmpty()
+            listOf(
+                // Call: one chat only; faded (not hidden) otherwise, so the bar never shifts.
+                chatAction(R.drawable.ic_call, getString(R.string.call)) {
+                    one?.let { c -> callChoosingSim(c.address, rememberedFor = c.address); done() } } to (one != null),
+                // Copy: every picked chat's number, one per line.
+                chatAction(R.drawable.ic_copy, getString(R.string.copy_number)) {
+                    copy(picked.map { it.address }.distinct().joinToString("\n"))
+                    android.widget.Toast.makeText(this@MainActivity, R.string.copied, android.widget.Toast.LENGTH_SHORT).show(); done() } to some,
+                chatAction(R.drawable.ic_mark_read, getString(R.string.action_read)) { picked.forEach { s.markRead(it.thread) }; done() } to some,
                 chatAction(R.drawable.ic_delete, getString(R.string.delete), R.color.bad) {
                     AlertDialog.Builder(this@MainActivity).setMessage(getString(R.string.delete_chats_confirm, picked.size))
                         .setPositiveButton(R.string.delete) { _, _ -> picked.forEach { s.deleteConversation(it.thread) }
                             app.chatSort.forget(picked.map { it.thread }); done() }
                         .setNegativeButton(android.R.string.cancel, null).show()
-                },
-            ).forEach { a -> a.isEnabled = picked.isNotEmpty(); a.alpha = if (a.isEnabled) 1f else 0.38f; addView(a, LinearLayout.LayoutParams(0, -2, 1f)) }
+                } to some,
+                chatAction(R.drawable.ic_more_vert, getString(R.string.more_options)) { more() }.also { moreView = it } to some,
+            ).forEach { (a, on) -> a.isEnabled = on; a.alpha = if (on) 1f else 0.38f; addView(a, LinearLayout.LayoutParams(0, -2, 1f)) }
         }
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; tag = SELECTION_TAG; setPadding(0, dp(4), 0, dp(6))
@@ -1157,6 +1192,18 @@ class MainActivity : Activity() {
     }
 
     /** An action of the conversations bar: its icon over its name, with a ripple; faded when nothing is picked. */
+    /** One row of a ⋮ menu: the icon, then the name after a real gap; start and end follow the reading direction. */
+    private fun menuRow(iconId: Int, name: String, colorId: Int = R.color.text, onClick: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPaddingRelative(dp(16), 0, dp(28), 0); minimumHeight = dp(48); minimumWidth = dp(196)
+        background = android.graphics.drawable.RippleDrawable(rippleColor(colorId), null, GradientDrawable().apply { setColor(col(R.color.text)) })
+        addView(ImageView(context).apply { setImageDrawable(icon(iconId, colorId, 22)) }, LinearLayout.LayoutParams(dp(22), dp(22)))
+        addView(label(name, colorId, 16f).apply { maxLines = 1; setPadding(0, 0, 0, 0); textAlignment = View.TEXT_ALIGNMENT_VIEW_START },
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(16) })
+        isClickable = true; isFocusable = true; contentDescription = name
+        setOnClickListener { onClick() }
+    }
+
     private fun chatAction(iconId: Int, name: String, colorId: Int = R.color.text, onClick: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(6)); minimumHeight = dp(56)
         background = android.graphics.drawable.RippleDrawable(rippleColor(colorId), null, GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(col(R.color.text)) })
@@ -1201,7 +1248,8 @@ class MainActivity : Activity() {
             addView(pic)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(label(if (s.isMuted(c.thread)) "🔕 $who" else who, R.color.text, 16f, bold = unread).apply {
+                val marks = listOfNotNull("📌".takeIf { app.chatSort.isPinned(chatFilter, c.thread) }, "🔕".takeIf { s.isMuted(c.thread) })
+                addView(label(if (marks.isEmpty()) who else marks.joinToString(" ") + " $who", R.color.text, 16f, bold = unread).apply {
                     setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, dp(2))
                     // A text waiting to be sent later in this chat: a clock after the name.
                     if (s.scheduledFor(c.address).isNotEmpty()) {
@@ -1379,6 +1427,8 @@ class MainActivity : Activity() {
             transport ?: "—",
         ))
         box.addView(screenCard(connected))
+        // The Android phone's ringer, from phones that offer it (status.tools.ringer).
+        if (connected && s.status?.optJSONObject("tools")?.optBoolean("ringer") == true) box.addView(ringerCard())
         box.addView(linkViews.card().apply {
             if (app.identity.isPaired) {
                 addView(linkViews.setting(R.drawable.ic_call, R.string.first_call_title,
@@ -1434,7 +1484,14 @@ class MainActivity : Activity() {
             })
         }
         content.addView(sv)
-        sv.post { sv.scrollTo(0, scroll) }
+        // Scrolled after layout but before the first frame: with post() one frame showed the page's top (a visible jump).
+        if (scroll > 0) sv.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (sv.viewTreeObserver.isAlive) sv.viewTreeObserver.removeOnPreDrawListener(this)
+                sv.scrollTo(0, scroll)
+                return true
+            }
+        })
     }
 
     private fun linkPairing(): View = linkViews.card(14).apply {
@@ -1495,6 +1552,28 @@ class MainActivity : Activity() {
         })
         addView(label(getString(R.string.first_call_diagnostics_help), R.color.muted, 13f))
         addView(button(getString(R.string.link_diagnostics), Look.TONAL) { openLinkSection(LinkSection.DIAGNOSTICS) })
+    }
+
+    /** Ring / Vibrate / Silent for the Android phone; one request at a time, its answer or error under the buttons. */
+    private fun ringerCard(): View {
+        val s = app.state
+        val card = linkViews.card(14)
+        val pending = s.ringerPending != null
+        val current = s.ringerPending ?: s.ringer
+        card.addView(label(getString(R.string.ringer_title), size = 15f, bold = true))
+        card.addView(evenRow(*listOf("normal" to R.string.ringer_ring, "vibrate" to R.string.ringer_vibrate, "silent" to R.string.ringer_silent)
+            .map { (mode, name) ->
+                button(getString(name), if (current == mode) Look.FILLED else Look.TONAL) { if (s.ringer != mode) s.setRinger(mode) }.apply {
+                    isEnabled = !pending; alpha = if (pending) 0.5f else 1f
+                }
+            }.toTypedArray()))
+        // One status line that is always there (waiting, the error, or kept blank), so the card never changes height on a tap.
+        val error = s.ringerError?.takeIf { !pending }?.let { e -> RingerErrors.resource(e)?.let(::getString) ?: e }
+        card.addView(label(error ?: getString(R.string.waiting_for_phone), if (error != null) R.color.warn else R.color.muted, 13f).apply {
+            visibility = if (pending || error != null) View.VISIBLE else View.INVISIBLE
+        })
+        if (s.dndAccessKnown && !s.dndAccess) card.addView(label(getString(R.string.ringer_dnd_note), R.color.muted, 13f))
+        return card
     }
 
     private fun linkNetwork(connected: Boolean, status: String): View {

@@ -11,6 +11,28 @@ import org.junit.Test
 
 /** The Messages chips: automatic categories, chats moved by hand, the user's folders. */
 class ChatSortTest {
+    @Test fun aPinBelongsToItsChipOnlyAndGoesWithTheChatOrTheFolder() {
+        var saved: String? = null
+        val s = ChatSort(null) { saved = it }
+        s.setPinned("all", listOf(5L, 3L), true)   // several at once keep their order, the first on top
+        s.setPinned("c:BANKING", listOf(3L), true)
+        assertEquals(listOf(5L, 3L), s.pinned("all"))
+        assertEquals(listOf(3L), s.pinned("c:BANKING"))
+        assertFalse(s.isPinned("c:PERSONAL", 5L))
+        s.setPinned("all", listOf(7L), true)   // a new pin goes on top
+        assertEquals(listOf(7L, 5L, 3L), s.pinned("all"))
+        s.setPinned("all", listOf(3L), false)
+        assertEquals(listOf(7L, 5L), s.pinned("all"))
+        assertEquals("unpinned in All only", listOf(3L), s.pinned("c:BANKING"))
+        assertEquals(listOf(7L, 5L), ChatSort(saved) {}.pinned("all"))   // kept
+        s.put(ChatFolder(1, "Work")); s.setPinned("f:1", listOf(7L), true)
+        s.forget(listOf(3L, 5L))   // deleted chats lose their pins everywhere
+        assertEquals(listOf(7L), s.pinned("all")); assertEquals(emptyList<Long>(), s.pinned("c:BANKING"))
+        s.remove(1)   // a deleted folder loses its pins
+        assertEquals(emptyList<Long>(), s.pinned("f:1"))
+        assertEquals(emptyList<Long>(), ChatSort("""{"pins":{"all":[-1,0]}}""") {}.pinned("all"))
+    }
+
     @Test fun aContactIsAlwaysPersonal() {
         assertEquals(ChatCategory.PERSONAL, ChatRules.classify("+989120000000", true, listOf("Your code is 482913")))
     }

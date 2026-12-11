@@ -84,6 +84,11 @@ class MainActivity : Screen() {
                 getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()) {
                 runCatching { startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))) }
             }) else emptyArray()),
+            // Do Not Disturb access: Android has no prompt for it, only a Settings switch (needed for Silent / Vibrate).
+            Step(R.drawable.ic_ui_verified_user, getString(R.string.ui_step_dnd_title), getString(R.string.ui_step_dnd_body),
+                getString(R.string.ui_allow), getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted) {
+                runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+            },
             audioStep,
             Step(R.drawable.ic_ui_qr_code_2, getString(R.string.ui_step_pair_title), getString(R.string.ui_step_pair_body),
                 getString(R.string.ui_show_code), app.keys.isPaired) { startActivity(Intent(this, PairActivity::class.java)) },

@@ -27,6 +27,15 @@
   message on the phone for search and sorted every chat into its category again, so the search slowed down with the
   number of texts. That work is now done once while the texts stay the same, and the list redraws when typing pauses
   (150 ms) instead of on every letter.
+- **Android client: pin conversations and set the Android phone's ringer.** In Messages, select chats and tap
+  **Pin**: pinned chats stay at the top of the chip they were pinned in only (All included), the most recently pinned
+  first, with a 📌 before the name; **Unpin** puts them back. Pins are kept on this phone with the chips (no protocol
+  change), and a deleted chat or folder loses its pins. The Link tab has a new card,
+  **Android phone ringer**, with Ring, Vibrate and Silent; it waits for the phone's answer, shows its error in your
+  language, and says when Vibrate and Silent need Do Not Disturb access for Tether; the Android phone now asks for that
+  access (a setup step, and a notification when a client asks for Silent or Vibrate without it). Ideas from maharya19/tetherfork2
+  #1 and #2, reworked: no false "did not answer" after the link comes back, the mode no longer jumps back to Ring,
+  and another request's answer is ignored.
 - **Android client: search inside a chat.** The magnifier in a conversation's header opens a search field: the newest
   text that holds what you type is shown and lit, the words are marked in every text that has them, "2 of 5" counts
   them, and the up and down arrows (or the keyboard's search key) go to older and newer ones. Back or ← closes it.

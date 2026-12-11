@@ -72,7 +72,8 @@ data class Sim(val slot: Int, val sub: Int, val name: String, val carrier: Strin
     }
 }
 
-/** Blocked numbers and muted conversations as the Android phone keeps them (the source of truth). */
+/** Blocked numbers and muted conversations as the Android phone keeps them (the source of truth). Pins are not
+ *  here: they belong to a Messages chip, kept on this phone ([ChatSort.pins]). */
 data class BlockLists(val blocked: List<String> = emptyList(), val muted: List<Long> = emptyList(), val system: Boolean = false) {
     fun isBlocked(number: String): Boolean { val k = numberKey(number); return k.isNotEmpty() && blocked.any { numberKey(it) == k } }
     fun json(): JSONObject = JSONObject().put("blocked", JSONArray(blocked)).put("muted", JSONArray(muted)).put("system", system)

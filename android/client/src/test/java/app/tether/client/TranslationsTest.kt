@@ -29,4 +29,13 @@ class TranslationsTest {
                 placeholder.findAll(text).map { it.value }.sorted().toList())
         }
     }
+
+    @Test fun theAndroidPhonesRingerErrorsHaveTranslatedTexts() {
+        val keys = listOf("ringer_title", "ringer_dnd_note", "ringer_error_unknown_mode", "ringer_error_not_changed", "ringer_error_dnd")
+        for (dir in listOf("values", "values-fa", "values-tr")) { val all = strings(dir); keys.forEach { assertTrue("$dir lacks $it", it in all) } }
+        assertEquals(R.string.ringer_error_unknown_mode, app.tether.client.ui.RingerErrors.resource("Unknown ringer mode"))
+        assertEquals(R.string.ringer_error_not_changed, app.tether.client.ui.RingerErrors.resource("Android did not change the ringer (Do Not Disturb access may be needed)"))
+        assertEquals(R.string.err_no_answer, app.tether.client.ui.RingerErrors.resource(app.tether.client.model.Problem.NO_ANSWER))
+        assertEquals(null, app.tether.client.ui.RingerErrors.resource("Some other phone error"))
+    }
 }

@@ -73,6 +73,8 @@
     <string name="helper_needs_wifi">Call audio stops when this phone leaves Wi-Fi: Android then turns Wireless debugging off and stops the audio helper with it. With USB debugging on, the helper keeps running without Wi-Fi (no cable needed; some banking apps refuse to run while it is on).</string>
     <string name="action_usb_debugging">Turn on USB debugging</string>
     <string name="helper_stops_on_unplug">Unplugging the USB cable stops call audio: Samsung restarts USB debugging when the cable is pulled out, and the audio helper stops with it. Without Wi-Fi it cannot start again: after unplugging, turn on Wi-Fi for a few seconds.</string>
+    <string name="notif_dnd_title">Tap to allow Do Not Disturb access</string>
+    <string name="notif_dnd_text">Your main phone asked to set this phone to Silent or Vibrate. Turn on Tether in the list that opens, then try again.</string>
     <string name="notif_no_call_audio_title">No call audio: turn on Wi-Fi on this phone for a moment</string>
     <string name="notif_no_call_audio_text">The audio helper is not running (the USB cable was unplugged or Wi-Fi went off) and cannot start without Wi-Fi. A few seconds of Wi-Fi are enough; with USB debugging on it then keeps running without Wi-Fi.</string>
     <string name="selftest_result">Self-test: %1$s</string>
@@ -227,6 +229,8 @@
     <string name="ui_step_perms_body">Phone, texts, contacts, call log, nearby devices and notifications. Tether passes them to your iPhone and nowhere else.</string>
     <string name="ui_step_dialer_title">Make Tether the default phone app</string>
     <string name="ui_step_dialer_body">So you can make and answer calls on the iPhone. Your texts stay in your current app.</string>
+    <string name="ui_step_dnd_title">Allow Do Not Disturb access</string>
+    <string name="ui_step_dnd_body">So your main phone can switch this phone to Silent or Vibrate. Tap Allow and turn on Tether in the list.</string>
     <string name="ui_step_battery_title">Allow unrestricted battery use</string>
     <string name="ui_step_battery_body">So Android doesn\'t stop Tether while this phone sits in a bag.</string>
     <string name="ui_step_audio_title">Turn on call audio</string>

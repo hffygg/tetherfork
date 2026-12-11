@@ -564,4 +564,12 @@ class ClientStateTest {
         rx(T.ERROR, JSONObject().put("msg", "bad"))
         assertEquals(Problem(Problem.OTHER, "bad"), s.problem)
     }
+
+    @Test fun pinsSavedInTheOldListsAreHandedOverOnceAndNotSavedAgain() {
+        s.load(JSONObject().put("lists", JSONObject().put("blocked", JSONArray()).put("muted", JSONArray())
+            .put("pinned", JSONArray(listOf(30L, 20L, -1L, 30L)))))
+        assertEquals("bad and repeated ids are dropped", listOf(30L, 20L), s.takeLegacyPins())
+        assertEquals("only once", emptyList<Long>(), s.takeLegacyPins())
+        assertFalse(s.lists.json().has("pinned"))
+    }
 }

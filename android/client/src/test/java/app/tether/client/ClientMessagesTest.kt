@@ -308,11 +308,10 @@ class ClientMessagesTest {
     // ------------------------------------------------------------------ what the client does not use, and odd answers
 
     @Test fun phoneToolsAnswersThisClientDoesNotUseAreIgnored() {
-        // phone.finding, ringer.result and audio.stats are for clients with those screens (the iPhone): nothing changes.
+        // phone.finding and audio.stats are for clients with those screens (the iPhone): nothing changes.
         batch(sms(1))
         val before = s.toJson().toString(); val saves = fx.saves
         assertFalse(rx(T.PHONE_FINDING, JSONObject().put("on", true)))
-        assertFalse(rx(T.RINGER_RESULT, JSONObject().put("ok", false).put("mode", "silent").put("err", "no Do Not Disturb access")))
         assertFalse(rx(T.AUDIO_STATS, JSONObject().put("summary", "down 900 up 900")))
         assertNull(s.problem)
         assertEquals(before, s.toJson().toString()); assertEquals(saves, fx.saves)
@@ -358,5 +357,47 @@ class ClientMessagesTest {
         assertEquals("", s.contactsVersion)
         val saved = JSONObject(s.toJson().toString())
         assertEquals(0, saved.getJSONArray("sms").length()); assertFalse(saved.has("status"))
+    }
+
+    @Test fun aRingerAnswerSettlesOnlyThisClientsOwnRequest() {
+        s.setRinger("vibrate")
+        assertEquals("vibrate", s.ringerPending)
+        val id = link.last(T.RINGER_SET).id
+        assertTrue(s.received(T.RINGER_RESULT, JSONObject().put("ok", true).put("mode", "silent"), re = null))
+        assertTrue(s.received(T.RINGER_RESULT, JSONObject().put("ok", true).put("mode", "silent"), re = id + 100))
+        assertEquals("another answer leaves ours waiting", "vibrate", s.ringerPending); assertNull(s.ringer)
+        val err = "Do Not Disturb access is needed for vibrate: allow Tether"
+        assertTrue(s.received(T.RINGER_RESULT, JSONObject().put("ok", false).put("mode", "normal").put("err", err), re = id))
+        assertNull(s.ringerPending); assertEquals("normal", s.ringer); assertEquals(err, s.ringerError)
+    }
+
+    @Test fun aLateRingerAnswerAfterTheTimeoutChangesNothing() {
+        s.setRinger("vibrate")
+        val first = link.last(T.RINGER_SET).id
+        fx.timers.single().invoke()   // no answer in 35 s
+        assertNull(s.ringerPending); assertEquals(Problem.NO_ANSWER, s.ringerError)
+        s.setRinger("silent")
+        val second = link.last(T.RINGER_SET).id
+        s.received(T.RINGER_RESULT, JSONObject().put("ok", false).put("err", "old error"), re = first)
+        assertEquals("silent", s.ringerPending); assertNull(s.ringerError)
+        s.received(T.RINGER_RESULT, JSONObject().put("ok", true).put("mode", "silent"), re = second)
+        assertNull(s.ringerPending); assertEquals("silent", s.ringer)
+    }
+
+    @Test fun aDroppedLinkLeavesNoRingerTimeoutBehind() {
+        s.setRinger("silent")
+        s.linkDown()
+        assertNull(s.ringerPending)
+        fx.timers.toList().forEach { it.invoke() }   // the old timeout fires after reconnecting
+        assertNull("no false no-answer", s.ringerError)
+    }
+
+    @Test fun aStatusWithoutRingerFieldsKeepsTheLastKnown() {
+        rx(T.STATUS, JSONObject().put("tools", JSONObject().put("ringer", true)))
+        assertNull(s.ringer); assertFalse(s.dndAccessKnown)
+        rx(T.STATUS, JSONObject().put("ringer", "silent").put("dnd", false))
+        assertEquals("silent", s.ringer); assertTrue(s.dndAccessKnown); assertFalse(s.dndAccess)
+        rx(T.STATUS, JSONObject().put("battery", 50))
+        assertEquals("silent", s.ringer); assertTrue(s.dndAccessKnown)
     }
 }
