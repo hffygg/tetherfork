@@ -164,7 +164,6 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
 
     val favourites get() = contacts.filter { it.starred }
     fun isMuted(thread: Long) = thread in lists.muted
-    fun isPinned(thread: Long) = thread in lists.pinned
     fun isBlocked(number: String) = lists.isBlocked(number)
 
     fun draft(address: String) = drafts[numberKey(address)] ?: ""
@@ -284,12 +283,14 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         persist()
     }
 
-    /** Pins a conversation to the top of Messages (a new pin first, as the Android phone keeps them), or unpins it. */
-    fun setPinned(thread: Long, on: Boolean) {
-        if (thread <= 0 || !requireLink()) return
-        lists = lists.copy(pinned = (if (on) listOf(thread) else emptyList()) + lists.pinned.filterNot { it == thread })
-        link.send(T.LISTS_SET, JSONObject().put("what", "pin").put("thread", thread).put("on", on), expectReply = true)
-        persist()
+    /** Pins saved by builds that kept them in the lists (one list for every chip), newest first; see [takeLegacyPins]. */
+    private var legacyPins: List<Long> = emptyList()
+
+    /** Those old pins, once (they go to the All chip); empty after that, and they are no longer saved. */
+    fun takeLegacyPins(): List<Long> {
+        val p = legacyPins
+        if (p.isNotEmpty()) { legacyPins = emptyList(); persist() }
+        return p
     }
 
     // ------------------------------------------------------------------ contacts
@@ -859,6 +860,8 @@ class ClientState(private val link: LinkPort, private val fx: Effects) {
         o.optJSONObject("textSim")?.let { r -> r.keys().forEach { textSim[it] = r.optInt(it) } }
         status = o.optJSONObject("status")
         lists = o.optJSONObject("lists")?.let(BlockLists::of) ?: BlockLists()
+        legacyPins = o.optJSONObject("lists")?.optJSONArray("pinned")?.let { a ->
+            (0 until a.length()).map { a.optLong(it, -1) }.filter { it > 0 }.distinct() } ?: emptyList()
         scheduled = ScheduledText.list(o.optJSONArray("scheduled"))
         smsSyncedUpTo = o.optLongOrNull("smsSyncedUpTo")
         recentsSeenUpTo = o.optLongOrNull("recentsSeenUpTo")

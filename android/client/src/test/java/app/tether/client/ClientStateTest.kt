@@ -565,17 +565,11 @@ class ClientStateTest {
         assertEquals(Problem(Problem.OTHER, "bad"), s.problem)
     }
 
-    @Test fun pinsGoFirstNewestFirstAndThePhonesAnswerIsTheTruth() {
-        s.setPinned(42, true); s.setPinned(99, true)
-        assertEquals(listOf(99L, 42L), s.lists.pinned)
-        val sent = link.last(T.LISTS_SET).b
-        assertEquals("pin", sent.getString("what")); assertEquals(99L, sent.getLong("thread")); assertTrue(sent.getBoolean("on"))
-        s.setPinned(42, true)   // pinned again: to the front, once
-        assertEquals(listOf(42L, 99L), s.lists.pinned)
-        s.setPinned(99, false); assertFalse(s.isPinned(99))
-        rx(T.LISTS, JSONObject().put("blocked", JSONArray()).put("muted", JSONArray()).put("pinned", JSONArray(listOf(30L, 20L, -1L, 30L))))
-        assertEquals("bad and repeated ids are dropped", listOf(30L, 20L), s.lists.pinned)
-        rx(T.LISTS, JSONObject().put("blocked", JSONArray()).put("muted", JSONArray()))   // an Android phone without pins
-        assertEquals(emptyList<Long>(), s.lists.pinned)
+    @Test fun pinsSavedInTheOldListsAreHandedOverOnceAndNotSavedAgain() {
+        s.load(JSONObject().put("lists", JSONObject().put("blocked", JSONArray()).put("muted", JSONArray())
+            .put("pinned", JSONArray(listOf(30L, 20L, -1L, 30L)))))
+        assertEquals("bad and repeated ids are dropped", listOf(30L, 20L), s.takeLegacyPins())
+        assertEquals("only once", emptyList<Long>(), s.takeLegacyPins())
+        assertFalse(s.lists.json().has("pinned"))
     }
 }

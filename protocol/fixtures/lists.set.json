@@ -11,11 +11,6 @@
       "what": "mute",
       "thread": 7,
       "on": false
-    },
-    "pin": {
-      "what": "pin",
-      "thread": 7,
-      "on": true
     }
   }
 }

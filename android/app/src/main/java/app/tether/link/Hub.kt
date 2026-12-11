@@ -758,8 +758,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         }
         Log.i(TAG, "sms.delete thread=$thread ids=${ids.size} -> ${gone?.size ?: "refused"}")
         if (gone == null) return JSONObject().put("ok", false).put("ids", JSONArray()).put("err", "Android refused the deletion")
-        // Android may give a deleted conversation's id to a new one later: that one must not start muted or pinned.
-        if (thread != null && !dry) { app.lists.setMuted(thread, false); app.lists.setPinned(thread, false) }
+        if (thread != null && !dry) app.lists.setMuted(thread, false)
         return JSONObject().put("ok", true).put("ids", JSONArray(gone)).apply { thread?.let { put("thread", it) } }
     }
 
@@ -778,7 +777,7 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         else JSONObject().put("ok", true).put("all", ids == null).put("ids", JSONArray(ids ?: emptyList<Long>()))
     }
 
-    /** lists.set {what:"block", num, on} | {what:"mute", thread, on} | {what:"pin", thread, on}; every client gets the new lists. */
+    /** lists.set {what:"block", num, on} | {what:"mute", thread, on}; every client gets the new lists. */
     private fun setLists(c: Connection, m: Message) {
         val body = applyListsSet(m.b, dry(c))
         c.send(Message(T.LISTS, body, re = m.id))
@@ -790,8 +789,6 @@ class Hub(private val app: TetherApp) : ConnectionListener {
         val where = when (b.optString("what")) {
             "block" -> if (dry) "dry" else app.lists.setBlocked(b.optString("num"), on)
             "mute" -> { if (!dry) app.lists.setMuted(b.optLong("thread", -1), on); "tether" }
-            // A pin needs a real conversation: a missing or bad id is refused, not saved as -1.
-            "pin" -> if (b.optLong("thread", -1) <= 0) "error: no conversation" else { if (!dry) app.lists.setPinned(b.getLong("thread"), on); "tether" }
             else -> "error: unknown list"
         }
         Log.i(TAG, "lists.set ${b.optString("what")} on=$on -> $where")

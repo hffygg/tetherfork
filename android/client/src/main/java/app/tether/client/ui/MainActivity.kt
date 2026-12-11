@@ -919,6 +919,8 @@ class MainActivity : Activity() {
     private fun messages() {
         val s = app.state
         val sort = app.chatSort
+        // Pins from builds that kept one list for every chip: into All, once.
+        s.takeLegacyPins().takeIf { it.isNotEmpty() }?.let { sort.setPinned(CHIP_ALL, it, true) }
         val all = s.conversations
         val index = chatIndex.of(s.sms)
         val cats = all.associate { c -> c.thread to index.categories(sort, c.thread, c.address, s.name(c.address) != null) }
@@ -932,8 +934,8 @@ class MainActivity : Activity() {
         val q = Search.fold(query.trim())
         val convs = all.filter { c -> inChip(c, chatFilter) && (Search.matches(query, listOfNotNull(s.name(c.address)), listOf(c.address)) ||
             (q.length > 1 && index.textHas(c.thread, q))) }.let { shown ->
-            // Pinned chats first, in the order they were pinned (the newest pin on top); the rest keep their order.
-            val pins = s.lists.pinned
+            // This chip's pinned chats first, in the order they were pinned (the newest on top); the rest keep their order.
+            val pins = sort.pinned(chatFilter)
             if (pins.isEmpty()) shown else shown.sortedBy { c -> pins.indexOf(c.thread).let { if (it < 0) Int.MAX_VALUE else it } }
         }
         // The chips under the search field (built with the list, refilled on every change: counts, folders).
@@ -1128,7 +1130,7 @@ class MainActivity : Activity() {
                 if (allPicked) R.color.accent else R.color.text) { if (allPicked) set.clear() else set.addAll(all); render() })
         }
         val muted = picked.isNotEmpty() && picked.all { s.isMuted(it.thread) }
-        val pinned = picked.isNotEmpty() && picked.all { s.isPinned(it.thread) }
+        val pinned = picked.isNotEmpty() && picked.all { app.chatSort.isPinned(chatFilter, it.thread) }
         val blocked = picked.isNotEmpty() && picked.all { s.isBlocked(it.address) }
         val one = picked.singleOrNull()
         fun done() { stopPicking() }
@@ -1141,8 +1143,8 @@ class MainActivity : Activity() {
                     copy(c.address); android.widget.Toast.makeText(this@MainActivity, R.string.copied, android.widget.Toast.LENGTH_SHORT).show(); done() } },
                 chatAction(R.drawable.ic_mark_read, getString(R.string.action_read)) { picked.forEach { s.markRead(it.thread) }; done() },
                 chatAction(R.drawable.ic_push_pin, getString(if (pinned) R.string.action_unpin else R.string.action_pin)) {
-                    // Pinned in reverse so the chats keep their order on top of the list.
-                    picked.asReversed().forEach { s.setPinned(it.thread, !pinned) }; done() },
+                    // Only in the chip shown (All included); the picked chats keep their order on top of it.
+                    app.chatSort.setPinned(chatFilter, picked.map { it.thread }, !pinned); done() },
                 chatAction(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, getString(if (muted) R.string.unmute else R.string.mute)) {
                     picked.forEach { s.setMuted(it.thread, !muted) }; done() },
                 chatAction(R.drawable.ic_folder, getString(R.string.move)) { moveChats(picked) },
@@ -1209,7 +1211,7 @@ class MainActivity : Activity() {
             addView(pic)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                val marks = listOfNotNull("📌".takeIf { s.isPinned(c.thread) }, "🔕".takeIf { s.isMuted(c.thread) })
+                val marks = listOfNotNull("📌".takeIf { app.chatSort.isPinned(chatFilter, c.thread) }, "🔕".takeIf { s.isMuted(c.thread) })
                 addView(label(if (marks.isEmpty()) who else marks.joinToString(" ") + " $who", R.color.text, 16f, bold = unread).apply {
                     setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, 0, 0, dp(2))
                     // A text waiting to be sent later in this chat: a clock after the name.

@@ -119,19 +119,6 @@ class HubContactsTest {
         assertTrue(bad.b.getString("err").startsWith("error"))
     }
 
-    @Test fun pinningAConversationAndAPinWithoutOne() {
-        val a = FakeClient(app).connect(name = "Test A"); val b = FakeClient(app).connect(name = "Test B")
-        a.ask(T.LISTS_SET, JSONObject().put("what", "pin").put("thread", 7).put("on", true), T.LISTS)
-        val r = a.ask(T.LISTS_SET, JSONObject().put("what", "pin").put("thread", 9).put("on", true), T.LISTS)
-        assertEquals("[9,7]", r.b.getJSONArray("pinned").toString())   // the newest pin first
-        b.await(T.LISTS)   // every client gets the new lists
-        a.ask(T.LISTS_SET, JSONObject().put("what", "pin").put("thread", 9).put("on", false), T.LISTS)
-        assertEquals(listOf(7L), app.lists.pinned())
-        val bad = a.ask(T.LISTS_SET, JSONObject().put("what", "pin").put("on", true), T.LISTS)
-        assertEquals("error: no conversation", bad.b.getString("err"))
-        assertEquals(listOf(7L), app.lists.pinned())   // nothing saved as -1
-    }
-
     @Test fun callsDeleteRemovesRowsOrTheWholeLogAndEveryClientHearsIt() {
         val c1 = Phone.call("+10000000001"); val c2 = Phone.call("+10000000002"); val c3 = Phone.call("+10000000003")
         val a = FakeClient(app).connect(name = "Test A"); val b = FakeClient(app).connect(name = "Test B")
