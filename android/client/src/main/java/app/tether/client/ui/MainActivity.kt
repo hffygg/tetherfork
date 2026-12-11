@@ -1484,7 +1484,14 @@ class MainActivity : Activity() {
             })
         }
         content.addView(sv)
-        sv.post { sv.scrollTo(0, scroll) }
+        // Scrolled after layout but before the first frame: with post() one frame showed the page's top (a visible jump).
+        if (scroll > 0) sv.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (sv.viewTreeObserver.isAlive) sv.viewTreeObserver.removeOnPreDrawListener(this)
+                sv.scrollTo(0, scroll)
+                return true
+            }
+        })
     }
 
     private fun linkPairing(): View = linkViews.card(14).apply {
@@ -1560,8 +1567,11 @@ class MainActivity : Activity() {
                     isEnabled = !pending; alpha = if (pending) 0.5f else 1f
                 }
             }.toTypedArray()))
-        if (pending) card.addView(label(getString(R.string.waiting_for_phone), R.color.muted, 13f))
-        s.ringerError?.let { e -> card.addView(label(RingerErrors.resource(e)?.let(::getString) ?: e, R.color.warn, 13f)) }
+        // One status line that is always there (waiting, the error, or kept blank), so the card never changes height on a tap.
+        val error = s.ringerError?.takeIf { !pending }?.let { e -> RingerErrors.resource(e)?.let(::getString) ?: e }
+        card.addView(label(error ?: getString(R.string.waiting_for_phone), if (error != null) R.color.warn else R.color.muted, 13f).apply {
+            visibility = if (pending || error != null) View.VISIBLE else View.INVISIBLE
+        })
         if (s.dndAccessKnown && !s.dndAccess) card.addView(label(getString(R.string.ringer_dnd_note), R.color.muted, 13f))
         return card
     }
