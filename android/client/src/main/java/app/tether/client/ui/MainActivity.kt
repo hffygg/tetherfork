@@ -1103,9 +1103,9 @@ class MainActivity : Activity() {
     }
 
     /**
-     * While picking: the search row gives way to a bar (✕, how many, select all) and a row of actions for the picked
-     * conversations: Read, Mute / Unmute, Block / Unblock, Delete, and Call when there is one. Both stay above the
-     * list, so they stay in place while it scrolls.
+     * While picking: the search row gives way to a bar (✕, how many, select all) and a row of five actions for the
+     * picked conversations: Call (one chat only, else faded), Copy (their numbers), Read, Delete and ⋮ More, whose
+     * menu holds the rest (Pin, Mute, Move, Block, and any new action). Both stay above the list while it scrolls.
      */
     private fun chatSelectionBar(convs: List<app.tether.client.model.Conversation>) {
         val box = listFrame?.parent as? LinearLayout ?: return
@@ -1137,26 +1137,44 @@ class MainActivity : Activity() {
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(4)); background = bar()
-            listOfNotNull(
-                one?.let { c -> chatAction(R.drawable.ic_call, getString(R.string.call)) { callChoosingSim(c.address, rememberedFor = c.address); done() } },
-                one?.let { c -> chatAction(R.drawable.ic_copy, getString(R.string.copy_number)) {
-                    copy(c.address); android.widget.Toast.makeText(this@MainActivity, R.string.copied, android.widget.Toast.LENGTH_SHORT).show(); done() } },
-                chatAction(R.drawable.ic_mark_read, getString(R.string.action_read)) { picked.forEach { s.markRead(it.thread) }; done() },
-                chatAction(R.drawable.ic_push_pin, getString(if (pinned) R.string.action_unpin else R.string.action_pin)) {
+            // The ⋮ menu: every action not on the bar. A new action is one more line here; the bar keeps five.
+            val moreItems: List<Triple<Int, String, () -> Unit>> = listOf(
+                Triple(R.drawable.ic_push_pin, getString(if (pinned) R.string.action_unpin else R.string.action_pin)) {
                     // Only in the chip shown (All included); the picked chats keep their order on top of it.
                     app.chatSort.setPinned(chatFilter, picked.map { it.thread }, !pinned); done() },
-                chatAction(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, getString(if (muted) R.string.unmute else R.string.mute)) {
+                Triple(if (muted) R.drawable.ic_notifications else R.drawable.ic_notifications_off, getString(if (muted) R.string.unmute else R.string.mute)) {
                     picked.forEach { s.setMuted(it.thread, !muted) }; done() },
-                chatAction(R.drawable.ic_folder, getString(R.string.move)) { moveChats(picked) },
-                chatAction(R.drawable.ic_block, getString(if (blocked) R.string.unblock else R.string.block)) {
+                Triple(R.drawable.ic_folder, getString(R.string.move)) { moveChats(picked) },
+                Triple(R.drawable.ic_block, getString(if (blocked) R.string.unblock else R.string.block)) {
                     picked.map { it.address }.distinct().forEach { s.setBlocked(it, !blocked) }; done() },
+            )
+            var moreView: View? = null
+            fun more() {
+                val anchor = moreView ?: return
+                PopupMenu(this@MainActivity, anchor).apply {
+                    moreItems.forEachIndexed { i, (iconId, name, _) -> menu.add(0, i, i, name).icon = icon(iconId, R.color.text, 22) }
+                    if (android.os.Build.VERSION.SDK_INT >= 29) setForceShowIcon(true)
+                    setOnMenuItemClickListener { mi -> moreItems.getOrNull(mi.itemId)?.third?.invoke(); true }
+                }.show()
+            }
+            val some = picked.isNotEmpty()
+            listOf(
+                // Call: one chat only; faded (not hidden) otherwise, so the bar never shifts.
+                chatAction(R.drawable.ic_call, getString(R.string.call)) {
+                    one?.let { c -> callChoosingSim(c.address, rememberedFor = c.address); done() } } to (one != null),
+                // Copy: every picked chat's number, one per line.
+                chatAction(R.drawable.ic_copy, getString(R.string.copy_number)) {
+                    copy(picked.map { it.address }.distinct().joinToString("\n"))
+                    android.widget.Toast.makeText(this@MainActivity, R.string.copied, android.widget.Toast.LENGTH_SHORT).show(); done() } to some,
+                chatAction(R.drawable.ic_mark_read, getString(R.string.action_read)) { picked.forEach { s.markRead(it.thread) }; done() } to some,
                 chatAction(R.drawable.ic_delete, getString(R.string.delete), R.color.bad) {
                     AlertDialog.Builder(this@MainActivity).setMessage(getString(R.string.delete_chats_confirm, picked.size))
                         .setPositiveButton(R.string.delete) { _, _ -> picked.forEach { s.deleteConversation(it.thread) }
                             app.chatSort.forget(picked.map { it.thread }); done() }
                         .setNegativeButton(android.R.string.cancel, null).show()
-                },
-            ).forEach { a -> a.isEnabled = picked.isNotEmpty(); a.alpha = if (a.isEnabled) 1f else 0.38f; addView(a, LinearLayout.LayoutParams(0, -2, 1f)) }
+                } to some,
+                chatAction(R.drawable.ic_more_vert, getString(R.string.more_options)) { more() }.also { moreView = it } to some,
+            ).forEach { (a, on) -> a.isEnabled = on; a.alpha = if (on) 1f else 0.38f; addView(a, LinearLayout.LayoutParams(0, -2, 1f)) }
         }
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; tag = SELECTION_TAG; setPadding(0, dp(4), 0, dp(6))
