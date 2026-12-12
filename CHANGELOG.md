@@ -46,6 +46,12 @@
   handles the call's sound there: the audio mode, which microphone and speaker it uses, whether echo cancelling, noise
   suppression and gain control are on, every route change (earpiece, loudspeaker, Bluetooth) with its time into the
   call, and how long after the start the first audio, the other side's first sound and your first words came.
+- **Android client: gaps in the far end's voice are filled without a buzz or click** (with the original project's
+  1.3.8). The Opus decoder's concealment still fills a gap first (40 ms at full level, then faded out); where it gives
+  nothing, the voice's last pitch period is repeated instead of the last 10 ms (a 100 Hz buzz), and the audio that
+  comes back is cross-faded in from whichever of them was playing. The buffer now keeps its target queued when a frame
+  arrives on time (about 20 ms more delay, far fewer gaps), and quiet audio trimmed or stretched is spliced without a
+  click.
 
 ## 1.5.1 — 2026-12-03
 
@@ -368,14 +374,35 @@ in the original project's 1.2.5, below, plus these changes:
     The call banner and the error banner show a ripple when tapped.
   - Link: the data SIM is a row of choices with the chosen one filled; the quieter actions use quieter styles.
 
-## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.6)
+## Merged from the original project (amirwmr/tether 1.2.6 – 1.3.8)
 
 The sections below are the original project's releases since 1.2.5, merged into this fork (its iPhone parts do not
 apply here). From 1.3.6 its call system is taken as it is (see Unreleased above for what this fork keeps on top of it);
 elsewhere, where both changed the same thing, this fork keeps its own version (USSD, the remote screen, scheduled
 texts).
 
-## Original project, after 1.3.6 (not released there yet)
+## Original project 1.3.8 — 2026-12-09
+
+### iPhone
+
+- Keypad: holding the delete key clears the whole number, as in Tether Client (#101).
+
+### Call audio
+
+- iPhone and Android client: calls sound smoother and cleaner. The playout buffer now keeps its target queued when a
+  frame arrives on time; it kept that much only just after a frame went in, 20 ms (a frame) less, so frames that came
+  as late as the link allows were filled in anyway. Calls played 20–30 ms under their own target and filled in
+  0.5–3.8 % of every call without losing a frame (the owner's calls, 2026-12-08). On a simulated link like that one,
+  the filled-in audio drops from 340 to 225 ms per minute for about 15 ms more delay; on the reference link from 184 to
+  35 ms. A gap is now filled with the voice's own last pitch period, held 10 ms and faded out, and the audio that comes
+  back is cross-faded in; it used to loop the last 10 ms, a 100 Hz buzz in every gap. Quiet audio trimmed or
+  stretched to keep the delay steady is spliced without a click.
+- Android phone, Automatic uplink method: when the phone takes your voice's track clearly slower than real time (it is
+  then not going into the call), the helper switches to the next method during the call, and later calls start with
+  the one that carried your voice. A Xiaomi on Android 16 took `intercept` at about 14.8 kHz and the far end heard
+  nothing until `telephony_tx` was chosen by hand (#104).
+
+## Original project 1.3.7 — 2026-12-07
 
 ### Call audio
 

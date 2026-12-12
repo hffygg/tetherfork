@@ -5,8 +5,13 @@ import java.util.Locale
 /**
  * Playout buffer for decoded far-end audio, a port of TetherCore's PlayoutBuffer (same numbers, same tests):
  * - a short shortfall is concealed instead of dropping to silence and re-buffering: with the decoder's own concealment
- *   ([concealer], Opus packet-loss concealment: it continues the voice) at full level for 40 ms, then faded out; without
- *   one, the last 10 ms repeated and faded out over ~60 ms. Only ~100 ms without audio un-primes it;
+ *   ([concealer], Opus packet-loss concealment: it continues the voice) at full level for 40 ms, then faded out by
+ *   100 ms; without one, the last pitch period of the voice is repeated, held 10 ms and then faded out by 60 ms (2026-12-09:
+ *   the last 10 ms looped before, a 100 Hz buzz in every gap). The audio that comes back is cross-faded in from whichever
+ *   of them was playing. Only ~100 ms without audio un-primes it;
+ * - [target] is what must be queued when a frame comes in on time, so a frame as late as the arrival spread still finds
+ *   10 ms queued (until 2026-12-09 the level just after the frame went in, 20 ms less: the owner's iPhone calls played
+ *   20-30 ms under their target and concealed 0.5-3.8 % of every call without losing a frame);
  * - the level is steered in quiet frames (inaudible): above [target] a quiet frame is written short (clock drift,
  *   bursts, the delay a gap left behind); below it, while the far clock runs measurably slow, a quiet frame is written
  *   longer. Speech is never cut or stretched: after a stall (with Bluetooth tethering on, up to ~0.9 s, its frames then
@@ -45,31 +50,51 @@ class PlayoutBuffer(rate: Int, val hiPercentile: Double = 0.998) {
     @Volatile var driftPpm = 0.0; private set
     /** Mean square of the quietest recent frames: what "quiet" is measured against (decode thread). */
     private var noiseFloor = 1e-6f
-    // Concealment state, playback thread only.
-    private val lastLen = (rate * 0.01).toInt()   // 10 ms
-    private val last = FloatArray(lastLen)
+    // Concealment state, playback thread only: the newest 40 ms played ([hist]), and the pitch period repeated in a gap.
+    private val histLen = (rate * 0.04).toInt()   // 40 ms: the longest pitch period searched (15 ms) plus a 10 ms window, and room
+    private val hist = FloatArray(histLen)
+    private val loop = FloatArray(histLen)
+    private var period = 0; private var phase = 0
     private var concealRun = 0
+    /** After an underrun the audio starts again from silence: faded in. */
+    private var fadeIn = false
     /**
      * The decoder's concealment for a frame that is not there in time (playback thread; one frame of audio at this
-     * buffer's rate, or null when there is none): called while audio runs short. Null: the last 10 ms are repeated.
+     * buffer's rate, or null when there is none): called while audio runs short. Null: the voice's last pitch period is
+     * repeated.
      */
     @Volatile var concealer: (() -> ShortArray?)? = null
     private var plc = FloatArray(0)
     private var plcPos = 0
     private var plcFailed = false
+    /** Whether this gap started with the decoder's concealment (its level curve: 40 ms full, faded out by 100 ms). */
+    private var gapByDecoder = false
+    /** Whether the last concealed sample came from the decoder (playback thread). */
+    private var fromDecoder = false
     /** Samples of shortfall filled by the decoder's concealment (of [concealedSamples]). */
     @Volatile var decoderConcealedSamples = 0; private set
 
-    /** The next sample of the decoder's concealment, or null when there is none (playback thread). */
-    private fun nextPlc(): Float? {
-        if (plcPos >= plc.size) {
-            if (plcFailed) return null
-            val pcm = runCatching { concealer?.invoke() }.getOrNull()
-            if (pcm == null || pcm.isEmpty()) { plcFailed = true; return null }
-            plc = FloatArray(pcm.size) { pcm[it] / 32768f }; plcPos = 0
-        }
+    /** Whether a sample of the decoder's concealment is there, asking the decoder for a frame when none is left. */
+    private fun plcReady(): Boolean {
+        if (plcPos < plc.size) return true
+        if (plcFailed) return false
+        val pcm = runCatching { concealer?.invoke() }.getOrNull()
+        if (pcm == null || pcm.isEmpty()) { plcFailed = true; return false }
+        plc = FloatArray(pcm.size) { pcm[it] / 32768f }; plcPos = 0
+        return true
+    }
+
+    /**
+     * The next sample of the decoder's concealment, or null when there is none (playback thread). [allowNew] false: only
+     * what it already gave; every call into the decoder moves its state, so none is made while real audio is back.
+     */
+    private fun nextPlc(allowNew: Boolean): Float? {
+        if (plcPos >= plc.size && !(allowNew && plcReady())) return null
         return plc[plcPos++]
     }
+
+    /** Forgets the decoder's concealment: the next gap asks the decoder afresh. */
+    private fun clearPlc() { plcPos = plc.size; plcFailed = false }
 
     // Arrival statistics (decode thread only): each frame's delay against an ideal 20 ms clock, last ~10 s.
     private val delays = DoubleArray(500)
@@ -124,6 +149,28 @@ class PlayoutBuffer(rate: Int, val hiPercentile: Double = 0.998) {
     private fun skipLocked(n: Int) { val k = minOf(n, count); r = (r + k) % ring.size; count -= k }
 
     /**
+     * Bends the newest queued samples toward src[from until from + n] (fewer when less is queued): the last of them
+     * becomes the source's last, so audio that followed it joins on without a jump (a splice without a click).
+     */
+    private fun blendTailLocked(src: FloatArray, from: Int, n: Int) {
+        val k = minOf(n, count)
+        if (k <= 0) return
+        for (i in 0 until k) {
+            val g = (i + 1).toFloat() / k.toFloat()
+            val p = (w - k + i + ring.size) % ring.size
+            ring[p] = ring[p] * (1 - g) + src[from + n - k + i] * g
+        }
+    }
+
+    private fun writeLocked(src: FloatArray, from: Int, n: Int) {
+        for (i in 0 until n) {
+            ring[w] = src[from + i]
+            w = (w + 1) % ring.size
+            if (count == ring.size) r = (r + 1) % ring.size else count++
+        }
+    }
+
+    /**
      * Decode thread. [at]: when the frame came off the link (System.nanoTime); [missing]: frames lost just before this
      * one (they never come, so they do not count as late). [concealed]: decoder concealment standing in for a lost
      * frame (fills its place, is no arrival).
@@ -138,15 +185,25 @@ class PlayoutBuffer(rate: Int, val hiPercentile: Double = 0.998) {
         val quiet = energy < 1e-3f && (energy < 1e-5f || energy < noiseFloor * 6)
         synchronized(lock) {
             val tgt = target
-            // Steering in quiet frames only (never queued speech): above target + 10 ms the frame is written short.
-            // Below target - 10 ms, while the far clock runs measurably slow, it is written longer by repeating its start.
+            // Steering in quiet frames only (never queued speech), against [target] queued before the frame plus the
+            // frame: above that + 10 ms the frame is written short. Below it - 10 ms, while the far clock runs measurably
+            // slow, it is written longer by repeating its end. Each splice bends the queue's end toward what followed in
+            // the frame, so the next audio joins on without a click.
             var n = f.size
             val before = count
             var add = 0
-            if (quiet && before + n > tgt + minTarget / 3) n -= minOf(before + n - tgt, n)
-            else if (quiet && primed && driftPpm < -SLOW_CLOCK_PPM && before + n + minTarget / 3 < tgt) add = minOf(tgt - before - n, f.size)
+            val want = tgt + f.size
+            val splice = minOf(f.size, rate / 500)   // 2 ms
+            if (quiet && before + n > want + minTarget / 3) n -= minOf(before + n - want, n)
+            else if (quiet && primed && driftPpm < -SLOW_CLOCK_PPM && before + n + minTarget / 3 < want) add = maxOf(0, minOf(want - before - n, f.size - splice))
             if (n > 0) writeLocked(f, n)
-            if (add > 0) writeLocked(f, add)
+            // The frame's end left out (or all of it): the queue ends as the frame ended.
+            if (n < f.size) blendTailLocked(f, f.size - splice, splice)
+            if (add > 0) {
+                // Its last `add` samples again: the queue's end first bent toward what came before them.
+                blendTailLocked(f, f.size - add - splice, splice)
+                writeLocked(f, f.size - add, add)
+            }
             var live = before + n + add
             var skip = f.size - n
             // A backlog beyond the ceiling (a stall of most of a second, then its frames in one burst) loses its oldest
@@ -172,13 +229,22 @@ class PlayoutBuffer(rate: Int, val hiPercentile: Double = 0.998) {
         // the buffer running on empty, and every small jitter spike would be another gap.
         val got = synchronized(lock) { level = count; if (concealRun > 0 && count < tgt / 2) 0 else readLocked(out, n) }
         if (got == n) {
-            if (concealRun > 0 && got > 0) {
-                // Fade back in over the first 2 ms after concealment (no click).
-                val ramp = minOf(got, rate / 500)
-                for (i in 0 until ramp) out[i] *= i.toFloat() / ramp.toFloat()
+            if (concealRun > 0) {
+                // Back from concealment: cross-fade from what was filling the gap (the decoder's concealment it already
+                // gave, else the repeated period) into the audio over 5 ms (no click, no dip). The decoder is not asked
+                // for more: the frame now playing is real.
+                val fade = minOf(got, rate / 200)
+                for (i in 0 until fade) {
+                    val g = (i + 1).toFloat() / (fade + 1).toFloat()
+                    out[i] = out[i] * g + nextConcealed(allowNew = false) * (1 - g)
+                }
+            } else if (fadeIn) {
+                val fade = minOf(got, rate / 200)
+                for (i in 0 until fade) out[i] *= (i + 1).toFloat() / (fade + 1).toFloat()
             }
             concealRun = 0
-            plcPos = plc.size; plcFailed = false   // the next shortfall asks the decoder afresh
+            fadeIn = false
+            clearPlc()   // the next shortfall asks the decoder afresh
             remember(out, n)
             synchronized(lock) {
                 levelSum += level.toDouble(); levelPulls++
@@ -188,22 +254,20 @@ class PlayoutBuffer(rate: Int, val hiPercentile: Double = 0.998) {
             }
             return got
         }
-        // Shortfall: continue the last 10 ms, fading out over ~60 ms, instead of a hard gap. A new gap also deepens
-        // the buffer a little (frames over Bluetooth arrive in bursts); it shrinks again after ~3 s without a gap.
-        if (concealRun == 0) synchronized(lock) { target = minOf(maxTarget, target + rate / 200) }
-        val fadeLen = rate.toFloat() * 0.06f
-        val hold = (rate * 0.04).toInt()   // the decoder's concealment at full level for the first 40 ms
+        // Shortfall: the decoder's concealment (40 ms full, faded out by 100 ms), else the voice's last pitch period
+        // repeated (held 10 ms, faded out by 60 ms), instead of a hard gap. The period is found either way, for when the
+        // decoder stops giving audio mid-gap. A new gap also deepens the buffer a little (frames over Bluetooth arrive in
+        // bursts); it shrinks again after ~3 s without a gap.
+        if (concealRun == 0) {
+            if (got > 0) remember(out, got)
+            startConcealment()
+            gapByDecoder = plcReady()
+            synchronized(lock) { target = minOf(maxTarget, target + rate / 200) }
+        }
         var byDecoder = 0
         for (i in got until n) {
-            val p = nextPlc()
-            if (p != null) {
-                val g = if (concealRun < hold) 1f else maxOf(0f, 1 - (concealRun - hold).toFloat() / fadeLen)
-                out[i] = p * g; byDecoder++
-            } else {
-                val g = maxOf(0f, 1 - concealRun.toFloat() / fadeLen)
-                out[i] = last[concealRun % lastLen] * g
-            }
-            concealRun++
+            out[i] = nextConcealed(allowNew = true)
+            if (fromDecoder) byDecoder++
         }
         synchronized(lock) {
             levelSum += level.toDouble(); levelPulls++
@@ -216,9 +280,53 @@ class PlayoutBuffer(rate: Int, val hiPercentile: Double = 0.998) {
                 underruns++
                 target = minOf(maxTarget, target + minTarget / 3)
                 concealRun = 0
+                fadeIn = true
+                clearPlc()
             }
         }
         return got
+    }
+
+    /**
+     * The pitch period of the newest audio played (5-15 ms, the lag that best repeats its last 10 ms) and the loop
+     * repeated in the gap: that period, its end cross-faded (a quarter period) into what came before its start, so each
+     * repeat joins the next without a jump. Playback thread; once per gap.
+     */
+    private fun startConcealment() {
+        val minP = maxOf(1, rate / 200); val maxP = minOf(rate * 15 / 1000, histLen / 2)
+        val win = minOf(rate / 100, histLen - maxP)
+        var best = minP; var bestScore = -Float.MAX_VALUE
+        for (p in minP..maxP) {
+            var xy = 0f; var yy = 0f
+            for (i in histLen - win until histLen) { val y = hist[i - p]; xy += hist[i] * y; yy += y * y }
+            val score = if (yy > 0) xy / kotlin.math.sqrt(yy) else 0f
+            if (score > bestScore) { bestScore = score; best = p }
+        }
+        period = best
+        for (i in 0 until period) loop[i] = hist[histLen - period + i]
+        val q = period / 4
+        for (i in 0 until q) {
+            val g = (i + 1).toFloat() / (q + 1).toFloat()
+            loop[period - q + i] = hist[histLen - q + i] * (1 - g) + hist[histLen - period - q + i] * g
+        }
+        phase = 0
+    }
+
+    /**
+     * The next concealed sample: the decoder's concealment while it gives audio, else the loop. Its level follows the
+     * gap's curve (one per gap, so a switch mid-gap makes no jump): started by the decoder, full for 40 ms and faded out
+     * by 100 ms; else full for 10 ms and faded out by 60 ms. Counts the sample (once) in [concealRun].
+     */
+    private fun nextConcealed(allowNew: Boolean): Float {
+        val p = nextPlc(allowNew)
+        fromDecoder = p != null
+        val x = p ?: (if (period > 0) loop[phase] else 0f)
+        if (period > 0) phase = (phase + 1) % period
+        val hold: Int; val fade: Int
+        if (gapByDecoder) { hold = (rate * 0.04).toInt(); fade = (rate * 0.06).toInt() } else { hold = rate / 100; fade = rate / 20 }
+        val g = if (concealRun < hold) 1f else maxOf(0f, 1 - (concealRun - hold).toFloat() / fade.toFloat())
+        concealRun++
+        return x * g
     }
 
     /**
@@ -280,14 +388,14 @@ class PlayoutBuffer(rate: Int, val hiPercentile: Double = 0.998) {
     }
 
     private fun remember(out: FloatArray, n: Int) {
-        val k = minOf(n, lastLen)
-        // Keep the newest 10 ms, in order, so concealment continues the waveform.
-        if (k == lastLen) System.arraycopy(out, n - k, last, 0, k)
-        else { System.arraycopy(last, k, last, 0, lastLen - k); System.arraycopy(out, n - k, last, lastLen - k, k) }
+        val k = minOf(n, histLen)
+        // Keep the newest 40 ms, in order, so concealment continues the waveform.
+        if (k == histLen) System.arraycopy(out, n - k, hist, 0, k)
+        else { System.arraycopy(hist, k, hist, 0, histLen - k); System.arraycopy(out, n - k, hist, histLen - k, k) }
     }
 
     /** Drops the queued audio and starts the arrival statistics again (decode thread). */
-    fun reset() { synchronized(lock) { r = 0; w = 0; count = 0; primed = false; concealRun = 0 }; restartArrivals() }
+    fun reset() { synchronized(lock) { r = 0; w = 0; count = 0; primed = false; concealRun = 0; fadeIn = true; clearPlc() }; restartArrivals() }
 
     companion object {
         /** A far clock slower than this (ppm) is made up for in quiet frames; the 10 s estimate wanders by up to ~800 ppm. */
