@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.5.2 — 2026-12-15
+
 - **Calls no longer start late and echo after Android restarts itself on the SIM phone.** When the SIM phone's
   system restarted in the background (a soft restart or system crash), Tether's app came back by itself but the call
   helper kept running with a link to the old system: every call after that waited 5-12 s for its audio, lost the
@@ -34,7 +36,7 @@
   **Android phone ringer**, with Ring, Vibrate and Silent; it waits for the phone's answer, shows its error in your
   language, and says when Vibrate and Silent need Do Not Disturb access for Tether; the Android phone now asks for that
   access (a setup step, and a notification when a client asks for Silent or Vibrate without it). Ideas from maharya19/tetherfork2
-  #1 and #2, reworked: no false "did not answer" after the link comes back, the mode no longer jumps back to Ring,
+  (its issues 1 and 2), reworked: no false "did not answer" after the link comes back, the mode no longer jumps back to Ring,
   and another request's answer is ignored.
 - **Android client: search inside a chat.** The magnifier in a conversation's header opens a search field: the newest
   text that holds what you type is shown and lit, the words are marked in every text that has them, "2 of 5" counts
